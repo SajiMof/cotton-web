@@ -1,0 +1,231 @@
+'use strict';
+
+const submit = $('judge');
+const answer = $('judge-answer');
+const resolutionActions = $('resolve-actions');
+const askUrl = window.cottonApiUrl ?? submit.dataset.askUrl;
+if (!askUrl) {
+  submit.disabled = true;
+  answer.textContent = '裁定APIの接続先を設定すると、裁定を確認できます。';
+}
+async function requestRuling(resolution, battleAction, grSummon, zoneAction, manualAction, discardDraft) {
+  if (submit.disabled || !askUrl) return;
+  if (typeof handCountConflicts === 'function' && handCountConflicts().length) {
+    $('hand-count-checks').scrollIntoView({block:'nearest'});
+    answer.textContent = '先に盤面の手札総枚数を確認してください。';
+    return;
+  }
+  const invalidCount = $('initial-zone-counts')?.querySelector('input:invalid');
+  if (invalidCount) {
+    invalidCount.reportValidity();
+    return;
+  }
+  const requestState = state;
+  const revision = typeof historyRevision === 'number' ? historyRevision : null;
+  const formSnapshot = $('json').textContent;
+  let payload = JSON.parse(formSnapshot);
+  if (typeof recordedPayload === 'function') payload = recordedPayload(payload);
+  if (resolution) payload.resolveAbility = resolution;
+  if (battleAction) payload.battleAction = battleAction;
+  if (grSummon) payload.grSummon = grSummon;
+  if (zoneAction) payload.zoneAction = zoneAction;
+  if (manualAction) payload.manualAction = manualAction;
+  answer.textContent = '';
+  if (payload.missingFields.length) {
+    $('warnings').scrollIntoView({block:'nearest'});
+    answer.textContent = '追加入力してください：' + payload.missingFields.join('、');
+    return;
+  }
+  submit.disabled = true;
+  answer.textContent = '根拠を検索して回答を生成しています…';
+  try {
+    const response = await fetch(askUrl, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+    const data = await response.json();
+    if (state !== requestState || (revision !== null && revision !== historyRevision)) return;
+    if (!response.ok) throw Error(data.error);
+    const pending = data.pending_abilities?.length
+      ? '\n\n抽出した待機能力' + data.pending_abilities.map(
+          item => '\n' + item.player + '：《' + item.name + '》［個体 ' + item.sourceEntryId + '］ ' + item.text +
+            (item.manualRequired ? '［手動確認が必要］' : '')
+        ).join('')
+      : '';
+    if (data.status === 'waiting') {
+      resolutionActions.replaceChildren();
+      answer.textContent = data.text + pending + (data.missing.length ? '\n' + data.missing.join('、') : '');
+      return;
+    }
+    if (data.status === 'clarify') {
+      resolutionActions.replaceChildren();
+      answer.textContent = '追加入力してください：' + data.missing.join('、') + pending;
+      for (const option of data.replacement_choices || []) {
+        const button = document.createElement('button');
+        button.textContent = option.label;
+        button.onclick = () => {
+          if ($('json').textContent !== formSnapshot) {
+            answer.textContent = 'フォームが変わりました。裁定を確認して置換候補を更新してください。';
+            resolutionActions.replaceChildren();
+            return;
+          }
+          if (data.replacement_target) {
+            setEvent('massReplacementChoices', {...state.event.massReplacementChoices,
+              [data.replacement_target]:option.id});
+          } else setEvent('replacementChoice', option.id);
+          requestRuling();
+        };
+        resolutionActions.append(button);
+      }
+      return;
+    }
+    if (data.status === 'hold') {
+      answer.textContent = data.text + '\n' + data.issues.join('、') + pending;
+      if (data.battle_replacement && resolution && battleAction) {
+        resolutionActions.replaceChildren();
+        const selection = data.battle_replacement;
+        for (const option of selection.choices) {
+          resolutionActions.append(btn(option.label, () => {
+            if ($('json').textContent !== formSnapshot || historyRevision !== revision) {
+              answer.textContent = 'フォームが変わりました。裁定を確認して置換候補を更新してください。';
+              resolutionActions.replaceChildren();
+              return;
+            }
+            requestRuling(resolution, {...battleAction, replacementChoices: {
+              ...battleAction.replacementChoices, [selection.target]:option.id
+            }});
+          }));
+        }
+        resolutionActions.append(btn('バトルの入力に戻る', () => requestRuling()));
+      }
+      return;
+    }
+    resolutionActions.replaceChildren();
+    if (typeof recordedPayload === 'function' && data.resolved_abilities) {
+      resolvedAbilities = data.resolved_abilities;
+      battleActions = data.battle_actions || {};
+      grActions = data.gr_actions || {};
+      zoneActions = data.zone_actions || {};
+      manualActions = data.manual_actions || {};
+      renderInitialCounts();
+      savePendingSession();
+    }
+    for (const item of data.pending_abilities || []) {
+      const grStep = data.gr_choices?.[item.abilityId];
+      if (grStep) {
+        const remaining = data.zone_counts?.[item.player]?.['超GR'];
+        const button = document.createElement('button');
+        button.textContent = grStep + '回目のGR召喚を入力';
+        button.onclick = () => choose(grStep + '回目に超GRの上から出たカード', result => {
+          if (result.card[2] !== 'GRクリーチャー') {
+            answer.textContent += '\nGRクリーチャーを選択してください。';
+            return;
+          }
+          requestRuling(item.abilityId, null, {step: grStep, name: result.card[0]});
+        });
+        const empty = document.createElement('button');
+        empty.textContent = '超GRにカードがない';
+        empty.onclick = () => requestRuling(item.abilityId, null, {step: grStep, empty: true});
+        button.disabled = remaining === 0;
+        empty.disabled = remaining > 0;
+        resolutionActions.append(button, empty);
+        continue;
+      }
+      const zone = data.zone_choices?.[item.abilityId];
+      if (data.resolve_choices?.includes(item.abilityId) || zone?.awaitingDiscard || zone?.awaitingDraw) {
+        if (Object.hasOwn(data.zone_choices || {}, item.abilityId)) {
+          const draft = discardDraft?.abilityId===item.abilityId ? discardDraft : undefined;
+          if (zone.discardCount) addDiscardTwoControls(item, zone, draft);
+          else if (zone.manaPlacement) addManaPlacementControls(item, zone);
+          else if (zone.recoverCount) addRecoverSpellsControls(item, zone);
+          else if (zone.discardBeforeDraw || zone.awaitingDraw) addDiscardDrawControls(item, zone, draft);
+          else addDrawDiscardControls(item, zone, draft);
+          continue;
+        }
+        if (Object.hasOwn(data.battle_choices || {}, item.abilityId)) {
+          addBattleControls(item, data.battle_choices[item.abilityId]);
+          continue;
+        }
+        const manual = data.manual_choices?.[item.abilityId];
+        if (manual?.graveCast) {
+          addManualControls(item, manual);
+          continue;
+        }
+        const control = document.createElement('button');
+        control.textContent = '《' + item.name + '》［個体 ' + item.sourceEntryId + '］の能力を解決済みにする';
+        control.onclick = () => {
+          if (!manual?.cards.length) return requestRuling(item.abilityId);
+          resolutionActions.replaceChildren();
+          addManualControls(item, manual);
+        };
+        resolutionActions.append(control);
+      }
+    }
+    const battleNames = new Map((data.battle_board || []).map(card => [card.id, card.name]));
+    const battles = data.battle_log?.length ? '\n\nバトル結果\n' +
+      data.battle_log.map(battle => battleNames.get(battle.source) + ' vs ' + battleNames.get(battle.target) +
+        '：破壊されたクリーチャー ' + (battle.destroyed.map(id => battleNames.get(id)).join('、') || 'なし') +
+        (battle.ex_life || []).map(move => '\n《' + battleNames.get(move.creatureId) +
+          '》はEXライフで残り、《' + move.name + '》［個体 ' + move.id + '］を墓地に置きました。').join('') +
+        (battle.omega_returns || []).map(move => '\n《' + move.name +
+          '》はエターナル・Ωで' + move.player + 'の手札に戻りました。').join('') +
+        (battle.mana_moves || []).map(move => manaPlacementLine(move) + ' 《' + move.replacement_source + '》を適用。').join('') +
+        (battle.substitutions || []).map(move => '\n《' + move.name + '》［個体 ' + move.id +
+          '］を《' + battleNames.get(move.protected_id) + '》の身代わりに破壊しました。').join('') +
+        '（総合ルール ' + battle.rules.join('、') + '）').join('\n') +
+      '\n移動後のゾーン\n' + data.battle_board.map(card => card.name + '：' + card.zone).join('\n') : '';
+    const grLog = data.gr_log?.length ? '\n\nGR召喚の記録' +
+      data.gr_log.map(entry => '\n' + entry.player + ' ' + entry.step + '回目：《' + entry.name + '》').join('') : '';
+    const zoneLog = data.zone_log?.length ? '\n\n手札・墓地の変更' +
+      data.zone_log.map(entry => '\n' + entry.player + '：' + (entry.discarded_cards
+        ? entry.discarded_cards.length + '枚を捨てた' +
+          (entry.hand_count == null ? '' : '（手札' + entry.hand_count + '枚）') +
+          entry.discarded_cards.map(card => card.zone === 'マナゾーン' ? manaPlacementLine(card)
+            : '《' + card.name + '》→' + card.zone + baikenReturnLine(card)).join('、') +
+          (entry.drawn ? '、続けて《' + entry.drawn.name + '》を引いた' : '')
+        : entry.mana_cards
+          ? entry.mana_cards.length + '枚をバトルゾーンからマナゾーンへ' +
+            entry.mana_cards.map(manaPlacementLine).join('')
+        : entry.recovered_cards
+          ? entry.recovered_cards.length + '枚を墓地から手札へ' +
+            entry.recovered_cards.map(card => '《' + card.name + '》').join('')
+        : entry.tap_draw
+        ? '《' + entry.drawn.name + '》を引いた'
+        : entry.drawn && !entry.discarded
+        ? '《' + entry.drawn.name + '》を引いた。捨てるカードの入力待ち'
+        : entry.drawn
+        ? '《' + entry.drawn.name + '》を引き、《' + entry.discarded.name + '》を' + entry.discarded.zone + 'へ' +
+          baikenReturnLine(entry.discarded)
+        : 'カードを引かなかった')).join('') +
+      '\n現在の手札・墓地（記録分）' + (data.zone_state || [])
+        .filter(card => ['手札', '墓地'].includes(card.zone))
+        .map(card => '\n' + card.player + 'の' + card.zone + '：《' + card.name + '》').join('') : '';
+    const handCounts = Object.entries(data.hand_counts || {})
+      .map(([player, total]) => '\n' + player + 'の手札の総枚数：' + total + '枚').join('');
+    const otherCounts = Object.entries(data.zone_counts || {}).flatMap(([player, zones]) =>
+      Object.entries(zones).map(([zone, count]) => '\n' + player + 'の' + zone + '：' + count + '枚')).join('');
+    const manualLog = data.manual_log?.length ? '\n\n手動解決の記録' +
+      data.manual_log.map(item => '\n《' + item.name + '》' +
+        (item.cast === true ? '：《' + item.spell + '》を墓地から唱えた' : item.cast === false ? '：唱えなかった' : '') +
+        item.moves.map(move => '\n《' + move.name + '》 ' + (move.from_player ? move.from_player + 'の' : '') + move.from +
+          ' → ' + (move.to_player ? move.to_player + 'の' : '') + move.to).join('')).join('') +
+      '\n現在の状態（記録分）' + data.zone_state.map(card =>
+        '\n' + card.player + 'の' + card.zone + '：《' + card.name + '》').join('') : '';
+    const manaLog = data.mana_movements?.length ? '\n\nマナゾーンへの移動' +
+      data.mana_movements.map(manaPlacementLine).join('') : '';
+    answer.textContent = data.ruling.text + pending + battles + grLog + zoneLog + manaLog + handCounts + otherCounts + manualLog + '\n\n検索した資料\n' +
+      data.evidence['FAQ候補'].map(x => 'FAQ ' + x.id + ' ' + x.url).join('\n') +
+      '\n総合ルール ' + data.evidence['条項候補'].map(x => x.number).join('、');
+    if (data.board_change || data.execution) addBoardChange(data, formSnapshot, revision);
+    const zoneChanged = data.zone_log?.some(entry=>
+      entry.drawn || entry.discarded_cards?.length || entry.recovered_cards?.length || entry.mana_cards?.length);
+    const battleMovedCards = data.battle_log?.some(battle=>
+      battle.ex_life?.length || battle.omega_returns?.length || battle.mana_moves?.length || battle.grave_moves?.length);
+    const manualMovedCards = data.manual_log?.some(entry=>entry.moves.length);
+    if (typeof resetRecordedEntries === 'function' && !data.pending_abilities?.length &&
+        !data.resolution_progress && (zoneChanged || battleMovedCards || manualMovedCards)) {
+      addPaymentContinuation(data, formSnapshot, revision);
+    }
+  } catch (error) {
+    answer.textContent = '回答の取得に失敗しました。' + error.message;
+  } finally {
+    submit.disabled = false;
+  }
+}
