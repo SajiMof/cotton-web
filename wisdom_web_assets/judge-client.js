@@ -79,6 +79,7 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
     const data = await response.json();
     if (!isCurrent()) return;
     if (!response.ok) throw Error(data.error);
+    if (data.jobError) throw Error(data.jobError);
     const pending = data.pending_abilities?.length
       ? '\n\n抽出した待機能力' + data.pending_abilities.map(
           item => '\n' + item.player + '：《' + item.name + '》［個体 ' + item.sourceEntryId + '］ ' + item.text +
