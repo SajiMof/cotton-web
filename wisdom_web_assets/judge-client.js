@@ -8,6 +8,32 @@ if (!askUrl) {
   submit.disabled = true;
   answer.textContent = '裁定APIの接続先を設定すると、裁定を確認できます。';
 }
+
+async function postRuling(payload, signal) {
+  return fetch(askUrl, {
+    method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload), signal
+  });
+}
+
+async function waitForRuling(jobId, isCurrent) {
+  const deadline = Date.now() + 360_000;
+  let failedChecks = 0;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    if (!isCurrent()) return null;
+    let response;
+    try {
+      response = await postRuling({rulingJobId: jobId}, AbortSignal.timeout(15000));
+    } catch (error) {
+      if (++failedChecks >= 3) throw Error('裁定APIと通信できません。接続を確認してください。');
+      continue;
+    }
+    failedChecks = 0;
+    if (response.status !== 202) return response;
+  }
+  throw Error('裁定の完了を確認できませんでした。時間をおいて再度お試しください。');
+}
+
 async function requestRuling(resolution, battleAction, grSummon, zoneAction, manualAction, discardDraft) {
   if (submit.disabled || !askUrl) return;
   if (typeof handCountConflicts === 'function' && handCountConflicts().length) {
@@ -22,6 +48,7 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
   }
   const requestState = state;
   const revision = typeof historyRevision === 'number' ? historyRevision : null;
+  const isCurrent = () => state === requestState && (revision === null || revision === historyRevision);
   const formSnapshot = $('json').textContent;
   let payload = JSON.parse(formSnapshot);
   if (typeof recordedPayload === 'function') payload = recordedPayload(payload);
@@ -39,9 +66,18 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
   submit.disabled = true;
   answer.textContent = '根拠を検索して回答を生成しています…';
   try {
-    const response = await fetch(askUrl, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+    let response = await postRuling({...payload, asyncRuling: true});
+    if (response.status === 202) {
+      const {jobId} = await response.json();
+      if (typeof jobId !== 'string' || !jobId) throw Error('裁定の受付番号を取得できませんでした。');
+      response = await waitForRuling(jobId, isCurrent);
+    }
+    if (!response || !isCurrent()) return;
+    if (!response.headers.get('Content-Type')?.includes('application/json')) {
+      throw Error(`裁定APIから有効な応答を取得できませんでした（HTTP ${response.status}）。`);
+    }
     const data = await response.json();
-    if (state !== requestState || (revision !== null && revision !== historyRevision)) return;
+    if (!isCurrent()) return;
     if (!response.ok) throw Error(data.error);
     const pending = data.pending_abilities?.length
       ? '\n\n抽出した待機能力' + data.pending_abilities.map(
@@ -224,7 +260,10 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
       addPaymentContinuation(data, formSnapshot, revision);
     }
   } catch (error) {
-    answer.textContent = '回答の取得に失敗しました。' + error.message;
+    if (isCurrent()) {
+      const message = error instanceof TypeError ? '裁定APIと通信できません。接続を確認してください。' : error.message;
+      answer.textContent = '回答の取得に失敗しました。' + message;
+    }
   } finally {
     submit.disabled = false;
   }
