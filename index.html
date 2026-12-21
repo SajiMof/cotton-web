@@ -58,6 +58,9 @@ const basicQuestions={
   select_protected:'相手の効果で選ばれないクリーチャーは、この破壊の対象になりますか？',
   power_zero:'パワーの変化とEXライフを確認した後、クリーチャーは残りますか？',
   replacement_unavailable:'置換先に進めない効果がある場合、どの処理を適用しますか？',
+  attack_declaration:'通常の攻撃クリーチャー指定時に、バトルゾーンにいるこのクリーチャーで攻撃を宣言できますか？',
+  attack_target:'攻撃できるクリーチャーで、通常の攻撃の攻撃先として指定できますか？',
+  block:'ブロッククリーチャー指定時に、このクリーチャーでブロックできますか？',
   shield_order:'宣言したシールド能力と通常の誘発を、どの順番で解決しますか？',
   shield_nested:'追加ブレイクで宣言した能力は、いつ解決しますか？',
   spell_self_move:'スペルサイクリカで唱えたブレイン・チャージャーは、解決後どこに置きますか？',
@@ -75,7 +78,13 @@ const basicPresets=[
   ['B9','2枚ドローの途中で山札が0枚',{basicKind:'deck_out',drawCount:'2',deckCount:'1',lossPrevention:'no'}],
   ['B10','選ばれないクリーチャーと全体破壊',{basicKind:'select_protected',selectionScope:'all'}],
   ['B11','EXライフを使ってもパワー0',{basicKind:'power_zero',power:'0',exLife:'yes',powerAfter:'0'}],
-  ['B12','優先候補の置換を実行できない',{basicKind:'replacement_unavailable',firstPossible:'no',fallbackPossible:'yes'}]
+  ['B12','優先候補の置換を実行できない',{basicKind:'replacement_unavailable',firstPossible:'no',fallbackPossible:'yes'}],
+  ['B13','出たばかりのクリーチャーで攻撃宣言',{basicKind:'attack_declaration',candidateSide:'turn',
+    combatTapped:'no',combatProhibited:'no',sinceTurnStart:'no',attackException:'none'}],
+  ['B14','相手のアンタップ状態のクリーチャーを攻撃先に指定',{basicKind:'attack_target',
+    combatTarget:'opponent_creature',combatProhibited:'no',combatTapped:'no',canAttackUntapped:'no'}],
+  ['B15','出たばかりのアンタップ状態のブロッカー',{basicKind:'block',candidateSide:'non_turn',
+    hasBlocker:'yes',combatTapped:'no',combatProhibited:'no',blockerIsTarget:'no'}]
 ].map(([id,label,event])=>({id,label,event:{...event,type:'basic'}}));
 const claiash='頂上電融 クライアッシュ“覇星” ’22', skySword='逆転の剣スカイソード';
 const emrakul='引き裂かれし永劫、エムラクール', zainama='DOKIDOKI・ザイナマ';
@@ -505,11 +514,13 @@ function renderEvent(){
       ['waiting','元の効果と誘発した能力の解決'],['discard','必須の捨て札と手札不足'],['draw','「まで」引く枚数'],
       ['no_target','対象0体と後続のドロー'],['follow_up','「その後」と「そうしたら」'],['deck_out','複数枚ドロー中の山札切れ'],
       ['select_protected','選ばれない能力と全体破壊'],['power_zero','パワー0以下とEXライフ'],
-      ['replacement_unavailable','実行できない置換先']
+      ['replacement_unavailable','実行できない置換先'],['attack_declaration','攻撃宣言'],
+      ['attack_target','攻撃先の指定'],['block','ブロックの可否']
     ],()=>{
       for(const key of ['origin','destination','method','resolved','effectCount','handCount','drawCount',
         'targetCount','deckCount','lossPrevention','connector','attempt','selectionScope','power','powerAfter',
-        'exLife','firstPossible','fallbackPossible'])delete state.event[key];
+        'exLife','firstPossible','fallbackPossible','candidateSide','combatTapped','combatProhibited',
+        'sinceTurnStart','attackException','combatTarget','canAttackUntapped','hasBlocker','blockerIsTarget'])delete state.event[key];
       renderEvent();
       refresh();
     })];
@@ -535,6 +546,37 @@ function renderEvent(){
     if(kind==='replacement_unavailable')fields.push(
       eventSelect('優先候補の置換先を実行できるか','firstPossible',[...optional,['no','できない'],['yes','できる']]),
       eventSelect('実行できる次の置換があるか','fallbackPossible',[...optional,['no','なし'],['yes','あり']]));
+    const yesOrNo=[...optional,['no','なし'],['yes','あり']];
+    const sides=[...optional,['turn','ターン・プレイヤー側'],['non_turn','非ターン・プレイヤー側']];
+    const orientations=[...optional,['no','アンタップ'],['yes','タップ']];
+    if(kind==='attack_declaration')fields.push(
+      eventSelect('攻撃するクリーチャーのコントローラー','candidateSide',sides),
+      eventSelect('攻撃するクリーチャーの位相','combatTapped',orientations),
+      eventSelect('攻撃を禁止する効果・満たせない攻撃条件','combatProhibited',yesOrNo),
+      eventSelect('自分のターン開始時から継続してバトルゾーンにいるか','sinceTurnStart',
+        [...optional,['yes','いる'],['no','いない']]),
+      eventSelect('召喚酔いの例外','attackException',
+        [...optional,['none','なし'],['speed','スピードアタッカー'],['evolution','進化クリーチャー']]));
+    if(kind==='attack_target'){
+      fields.push(eventSelect('指定したい攻撃先','combatTarget',
+        [...optional,['opponent_player','相手プレイヤー'],['opponent_creature','相手のクリーチャー'],
+          ['own_creature','自分のクリーチャー']],()=>{
+          for(const key of ['combatTapped','combatProhibited','canAttackUntapped'])delete state.event[key];
+          renderEvent();
+          refresh();
+        }),
+        eventSelect('この攻撃先を指定できない効果・条件','combatProhibited',yesOrNo));
+      if(state.event.combatTarget==='opponent_creature')fields.push(
+        eventSelect('攻撃先のクリーチャーの位相','combatTapped',orientations),
+        eventSelect('このアンタップ状態の相手にも攻撃できる効果','canAttackUntapped',yesOrNo));
+    }
+    if(kind==='block')fields.push(
+      eventSelect('ブロック候補のコントローラー','candidateSide',sides),
+      eventSelect('ブロッカー','hasBlocker',yesOrNo),
+      eventSelect('ブロック候補の位相','combatTapped',orientations),
+      eventSelect('ブロックを禁止する効果・満たせないブロック条件','combatProhibited',yesOrNo),
+      eventSelect('ブロック候補が現在の攻撃先か','blockerIsTarget',
+        [...optional,['no','攻撃先ではない'],['yes','攻撃先のクリーチャー自身']]));
   } else if(type==='guided_multiple'){
     const kind=state.event.basicKind;
     fields=[eventSelect('確認したいこと','basicKind',[
@@ -656,7 +698,10 @@ function eventData(){
       targetCount:count('targetCount'),deckCount:count('deckCount'),lossPrevention:yesNo('lossPrevention'),
       connector:own('connector'),attempt:own('attempt'),selectionScope:own('selectionScope'),
       power:number('power'),powerAfter:number('powerAfter'),exLife:yesNo('exLife'),
-      firstPossible:yesNo('firstPossible'),fallbackPossible:yesNo('fallbackPossible')});
+      firstPossible:yesNo('firstPossible'),fallbackPossible:yesNo('fallbackPossible'),
+      candidateSide:own('candidateSide'),combatTapped:yesNo('combatTapped'),combatProhibited:yesNo('combatProhibited'),
+      sinceTurnStart:yesNo('sinceTurnStart'),attackException:own('attackException'),combatTarget:own('combatTarget'),
+      canAttackUntapped:yesNo('canAttackUntapped'),hasBlocker:yesNo('hasBlocker'),blockerIsTarget:yesNo('blockerIsTarget')});
   }else if(event.type==='guided_multiple'){
     Object.assign(base,{kind:own('basicKind'),sourceResolved:yesNo('resolved'),declarationsConfirmed:yesNo('declarationsConfirmed'),
       shieldOriginal:event.shieldOriginal||[],shieldNew:event.shieldNew||[],shieldCompleted:event.shieldCompleted||[],
