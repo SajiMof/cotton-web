@@ -9,6 +9,41 @@ if (!askUrl) {
   answer.textContent = '裁定APIの接続先を設定すると、裁定を確認できます。';
 }
 
+function appendCitations(citations) {
+  if (!citations.length) return;
+  answer.append('\n\n根拠');
+  for (const citation of citations) {
+    const label = citation.kind === 'rule' ? '総合ルール ' + citation.number : 'FAQ ' + citation.id;
+    answer.append('\n' + label);
+    if (citation.url) {
+      const url = new URL(citation.url, location.href);
+      if (url.origin === 'https://dm.takaratomy.co.jp') {
+        const link = document.createElement('a');
+        link.href = url.href;
+        link.textContent = citation.kind === 'rule' ? '公式PDF' : '公式FAQ';
+        answer.append('（', link, '）');
+      }
+    }
+    if (citation.text || citation.question) answer.append('\n' + (citation.text || citation.question));
+  }
+}
+
+function legacyCitations(data) {
+  const text = data.ruling.text;
+  const numbers = new Set(data.rule_numbers ?? []);
+  const faqIds = new Set();
+  for (const [, line] of text.matchAll(/^\s*(?:\*\*)?根拠(?:\*\*)?\s*[:：](.*)$/gm)) {
+    for (const [number] of line.matchAll(/(?<![\d.])\d{3}\.\d+[a-z]?(?![\da-z])/g)) numbers.add(number);
+    for (const [, id] of line.matchAll(/(?:FAQ(?:\s*ID)?\s*[:：]?\s*[「『]?|\/rule\/qa\/)(\d{4,})/gi)) faqIds.add(id);
+  }
+  return [
+    ...data.evidence['条項候補'].filter(doc => numbers.has(doc.number)).map(doc => ({
+      kind: 'rule', number: doc.number, text: doc.text.replace(/^\*原文PDF \d+ページ\*\s*/, '')
+    })),
+    ...data.evidence['FAQ候補'].filter(doc => faqIds.has(doc.id)).map(doc => ({...doc, kind: 'faq'}))
+  ];
+}
+
 async function postRuling(payload, signal) {
   return fetch(askUrl, {
     method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload), signal
@@ -252,9 +287,11 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
         '\n' + card.player + 'の' + card.zone + '：《' + card.name + '》').join('') : '';
     const manaLog = data.mana_movements?.length ? '\n\nマナゾーンへの移動' +
       data.mana_movements.map(manaPlacementLine).join('') : '';
-    answer.textContent = data.ruling.text + pending + battles + grLog + zoneLog + manaLog + handCounts + otherCounts + manualLog + '\n\n検索した資料\n' +
-      data.evidence['FAQ候補'].map(x => 'FAQ ' + x.id + ' ' + x.url).join('\n') +
-      '\n総合ルール ' + data.evidence['条項候補'].map(x => x.number).join('、');
+    const body = data.citations ? data.ruling.text : data.ruling.text
+      .replace(/^\s*(?:\*\*)?根拠(?:\*\*)?\s*[:：].*$/gm, '')
+      .replace(/https?:\/\/[A-Za-z0-9._~:/?#@!$&%+,;=*-]+/gi, '').trim();
+    answer.textContent = body + pending + battles + grLog + zoneLog + manaLog + handCounts + otherCounts + manualLog;
+    appendCitations(data.citations ?? legacyCitations(data));
     if (data.board_change || data.execution) addBoardChange(data, formSnapshot, revision);
     const zoneChanged = data.zone_log?.some(entry=>
       entry.drawn || entry.discarded_cards?.length || entry.recovered_cards?.length || entry.mana_cards?.length);
