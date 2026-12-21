@@ -61,6 +61,9 @@ const basicQuestions={
   attack_declaration:'通常の攻撃クリーチャー指定時に、バトルゾーンにいるこのクリーチャーで攻撃を宣言できますか？',
   attack_target:'攻撃できるクリーチャーで、通常の攻撃の攻撃先として指定できますか？',
   block:'ブロッククリーチャー指定時に、このクリーチャーでブロックできますか？',
+  attack_result:'この攻撃はシールドのブレイクとダイレクトアタックのどちらになりますか？',
+  breaker_selection:'今回指定したブレイカー能力を使えますか？',
+  cost_shortage:'必要な枚数に足りない場合、この処理を行えますか？',
   shield_order:'宣言したシールド能力と通常の誘発を、どの順番で解決しますか？',
   shield_nested:'追加ブレイクで宣言した能力は、いつ解決しますか？',
   spell_self_move:'スペルサイクリカで唱えたブレイン・チャージャーは、解決後どこに置きますか？',
@@ -84,7 +87,13 @@ const basicPresets=[
   ['B14','相手のアンタップ状態のクリーチャーを攻撃先に指定',{basicKind:'attack_target',
     combatTarget:'opponent_creature',combatProhibited:'no',combatTapped:'no',canAttackUntapped:'no'}],
   ['B15','出たばかりのアンタップ状態のブロッカー',{basicKind:'block',candidateSide:'non_turn',
-    hasBlocker:'yes',combatTapped:'no',combatProhibited:'no',blockerIsTarget:'no'}]
+    hasBlocker:'yes',combatTapped:'no',combatProhibited:'no',blockerIsTarget:'no'}],
+  ['B16','シールド残り1枚にW・ブレイカーで攻撃',{basicKind:'attack_result',reachesPlayer:'yes',
+    shieldCount:'1',breakCount:'2'}],
+  ['B17','W・ブレイカーとT・ブレイカーから選択',{basicKind:'breaker_selection',
+    breakers:['W・ブレイカー','T・ブレイカー'],selectedBreaker:'W・ブレイカー',breakersConfirmed:'yes'}],
+  ['B18','必要2枚に対して使えるカードが1枚',{basicKind:'cost_shortage',costMode:'alternative',
+    effectCount:'2',availableCount:'1'}]
 ].map(([id,label,event])=>({id,label,event:{...event,type:'basic'}}));
 const claiash='頂上電融 クライアッシュ“覇星” ’22', skySword='逆転の剣スカイソード';
 const emrakul='引き裂かれし永劫、エムラクール', zainama='DOKIDOKI・ザイナマ';
@@ -376,6 +385,7 @@ function eventCard(label,key){
 }
 const zoneOptions=[['','不明'],...['自分','相手','持ち主','指定なし'].flatMap(owner=>zones.map(zone=>[owner+'|'+zone,owner==='指定なし'?zone:owner+'の'+zone]))];
 const basicZoneOptions=[['','不明'],...['バトルゾーン','手札','墓地','マナゾーン'].map(zone=>['指定なし|'+zone,zone])];
+const basicBreakers=['W・ブレイカー','T・ブレイカー','Q・ブレイカー','ワールド・ブレイカー'];
 function shieldEntries(label,key,kinds,rows=state.event[key]||[],onChange=null){
   const group=element('fieldset');
   group.dataset.inputKey=key;
@@ -515,12 +525,16 @@ function renderEvent(){
       ['no_target','対象0体と後続のドロー'],['follow_up','「その後」と「そうしたら」'],['deck_out','複数枚ドロー中の山札切れ'],
       ['select_protected','選ばれない能力と全体破壊'],['power_zero','パワー0以下とEXライフ'],
       ['replacement_unavailable','実行できない置換先'],['attack_declaration','攻撃宣言'],
-      ['attack_target','攻撃先の指定'],['block','ブロックの可否']
+      ['attack_target','攻撃先の指定'],['block','ブロックの可否'],
+      ['attack_result','ブレイクとダイレクトアタック'],['breaker_selection','複数のブレイカー能力から選択'],
+      ['cost_shortage','代替コストと解決中の枚数不足']
     ],()=>{
       for(const key of ['origin','destination','method','resolved','effectCount','handCount','drawCount',
         'targetCount','deckCount','lossPrevention','connector','attempt','selectionScope','power','powerAfter',
         'exLife','firstPossible','fallbackPossible','candidateSide','combatTapped','combatProhibited',
-        'sinceTurnStart','attackException','combatTarget','canAttackUntapped','hasBlocker','blockerIsTarget'])delete state.event[key];
+        'sinceTurnStart','attackException','combatTarget','canAttackUntapped','hasBlocker','blockerIsTarget',
+        'reachesPlayer','shieldCount','breakCount','breakers','breakersConfirmed','selectedBreaker',
+        'costMode','availableCount'])delete state.event[key];
       renderEvent();
       refresh();
     })];
@@ -577,6 +591,43 @@ function renderEvent(){
       eventSelect('ブロックを禁止する効果・満たせないブロック条件','combatProhibited',yesOrNo),
       eventSelect('ブロック候補が現在の攻撃先か','blockerIsTarget',
         [...optional,['no','攻撃先ではない'],['yes','攻撃先のクリーチャー自身']]));
+    if(kind==='attack_result'){
+      fields.push(eventSelect('ブレイク判定直前に攻撃が相手プレイヤーに届くか','reachesPlayer',
+        [...optional,['yes','相手プレイヤーに届く'],['no','ブロック・攻撃先の変更・攻撃終了で届かない']],renderEvent));
+      if(state.event.reachesPlayer==='yes')fields.push(
+        eventText('ダイレクトアタックステップに入った時点の相手のシールド枚数','shieldCount','例：1'),
+        eventText('適用するブレイク枚数','breakCount','例：2 または すべて'));
+    }
+    if(kind==='breaker_selection'){
+      const powers=element('fieldset');
+      powers.append(element('legend','現在有効なブレイカー能力'));
+      for(const name of basicBreakers){
+        const checkbox=element('input');
+        checkbox.type='checkbox';
+        checkbox.checked=(state.event.breakers||[]).includes(name);
+        checkbox.onchange=()=>{
+          const names=new Set(state.event.breakers||[]);
+          if(checkbox.checked)names.add(name);
+          else names.delete(name);
+          if(state.event.selectedBreaker===name&&!checkbox.checked)state.event.selectedBreaker='';
+          state.event.breakersConfirmed='';
+          setEvent('breakers',[...names]);
+          renderEvent();
+        };
+        powers.append(field(name,checkbox));
+      }
+      fields.push(powers,
+        eventSelect('現在有効なブレイカー能力をすべて確認','breakersConfirmed',
+          [...optional,['yes','確認済み']]),
+        eventSelect('今回指定する能力','selectedBreaker',
+          [['','未選択'],['normal','指定せずに通常の1枚'],
+            ...basicBreakers.filter(name=>(state.event.breakers||[]).includes(name))]));
+    }
+    if(kind==='cost_shortage')fields.push(
+      eventSelect('不足している枚数を確認する処理','costMode',
+        [...optional,['alternative','カードの実行に使う代替コスト'],['effect','効果の解決中の必須の指示']]),
+      eventText('指定された枚数','effectCount','例：2'),
+      eventText('この処理に使える枚数','availableCount','例：1'));
   } else if(type==='guided_multiple'){
     const kind=state.event.basicKind;
     fields=[eventSelect('確認したいこと','basicKind',[
@@ -701,7 +752,11 @@ function eventData(){
       firstPossible:yesNo('firstPossible'),fallbackPossible:yesNo('fallbackPossible'),
       candidateSide:own('candidateSide'),combatTapped:yesNo('combatTapped'),combatProhibited:yesNo('combatProhibited'),
       sinceTurnStart:yesNo('sinceTurnStart'),attackException:own('attackException'),combatTarget:own('combatTarget'),
-      canAttackUntapped:yesNo('canAttackUntapped'),hasBlocker:yesNo('hasBlocker'),blockerIsTarget:yesNo('blockerIsTarget')});
+      canAttackUntapped:yesNo('canAttackUntapped'),hasBlocker:yesNo('hasBlocker'),blockerIsTarget:yesNo('blockerIsTarget'),
+      reachesPlayer:yesNo('reachesPlayer'),shieldCount:count('shieldCount'),
+      breakCount:own('breakCount')?.trim()==='すべて'?'all':count('breakCount'),breakers:event.breakers||[],
+      breakersConfirmed:yesNo('breakersConfirmed'),selectedBreaker:own('selectedBreaker'),
+      costMode:own('costMode'),availableCount:count('availableCount')});
   }else if(event.type==='guided_multiple'){
     Object.assign(base,{kind:own('basicKind'),sourceResolved:yesNo('resolved'),declarationsConfirmed:yesNo('declarationsConfirmed'),
       shieldOriginal:event.shieldOriginal||[],shieldNew:event.shieldNew||[],shieldCompleted:event.shieldCompleted||[],
