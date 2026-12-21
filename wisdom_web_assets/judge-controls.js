@@ -78,7 +78,7 @@ function addBoardChange(data, snapshot, revision) {
       underRows:item.under.map(findEntry)}));
     if (change.discardId && (!spent || spent.zone !== '手札' || spent.player !== change.player)) return;
     if (execution && (!source || source.zone !== '手札' || source.player !== execution.player)) return;
-    if (execution?.kind === 'spell' && (!target || target.player !== execution.targetPlayer || target.zone !== 'バトルゾーン')) return;
+    if (execution?.target && (!target || target.player !== execution.targetPlayer || target.zone !== 'バトルゾーン')) return;
     if (mass.some(item=>!item.row || item.row.zone !== (item.origin || 'バトルゾーン') ||
       item.row.player !== item.player || !state.board[item.owner] ||
       (item.creatureId && !findEntry(item.creatureId)))) return;
@@ -138,10 +138,10 @@ function addBoardChange(data, snapshot, revision) {
       return;
     }
     if (execution?.kind === 'spell') {
-      if (execution.targetDestination !== 'バトルゾーン') {
+      if (target && execution.targetDestination !== 'バトルゾーン') {
         move(target, execution.owner, execution.targetDestination, execution.placement_reasons);
       }
-      if (execution.targetDestination === 'マナゾーン') target.item.tapped = execution.targetTapped;
+      if (target && execution.targetDestination === 'マナゾーン') target.item.tapped = execution.targetTapped;
       move(source, execution.player, '墓地');
     }
     if (execution?.kind === 'massSpell') {

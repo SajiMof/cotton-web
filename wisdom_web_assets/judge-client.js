@@ -185,16 +185,35 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
       renderInitialCounts();
       savePendingSession();
     }
-    for (const item of data.shield_choices || []) {
-      resolutionActions.append(btn(item.label + 'の解決を記録', () => {
+    if (payload.event.type === 'guided_multiple') {
+      const recordGuided = (key, value) => {
         if ($('json').textContent !== formSnapshot) {
           answer.textContent = 'フォームが変わりました。裁定を再確認してください。';
           resolutionActions.replaceChildren();
           return;
         }
-        setEvent('shieldCompleted', [...(state.event.shieldCompleted || []), item.id]);
+        setEvent(key, value);
+        renderEvent();
         requestRuling();
-      }));
+      };
+      const completed = state.event.shieldCompleted || [];
+      const breaks = state.event.shieldBreaks || [];
+      for (const item of data.shield_choices || []) {
+        resolutionActions.append(btn(item.label + 'の解決を記録',
+          () => recordGuided('shieldCompleted', [...completed, item.id])));
+        if (item.canBreak) {
+          resolutionActions.append(btn(item.label + 'の処理中に追加ブレイク',
+            () => recordGuided('shieldBreaks', [...breaks, {at:completed.length,source:item.id,rows:[]}])));
+        }
+      }
+      if (data.shield_finish) {
+        resolutionActions.append(btn('追加ブレイクの宣言と元の能力の解決完了を記録',
+          () => recordGuided('shieldCompleted', [...completed, data.shield_finish])));
+      }
+      for (const item of data.draw_choices || []) {
+        resolutionActions.append(btn(item.label,
+          () => recordGuided('drawHistory', [...(state.event.drawHistory || []), item.id])));
+      }
     }
     for (const item of data.pending_abilities || []) {
       const grStep = data.gr_choices?.[item.abilityId];

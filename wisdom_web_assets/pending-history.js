@@ -87,6 +87,16 @@ function renderInitialCounts() {
       label.append(player + 'の開始時の' + zone + '枚数', input);
       box.append(label);
     }
+    box.append(selectField(player + 'の山札切れによる敗北を防ぐ効果',
+      [['','未確認'],['no','なし'],['yes','あり']],
+      ({true:'yes',false:'no'})[state.initialDeckLossPrevention?.[player]] || '',
+      value=>{
+        state.initialDeckLossPrevention ??= {};
+        if (value) state.initialDeckLossPrevention[player] = value === 'yes';
+        else delete state.initialDeckLossPrevention[player];
+        historyRevision += 1;
+        savePendingSession();
+      }));
   }
 }
 function resetRecordedEntries() {
@@ -116,6 +126,7 @@ function recordedPayload(payload) {
   payload.zoneActions = zoneActions;
   payload.manualActions = manualActions;
   payload.initialZoneCounts = state.initialZoneCounts || {};
+  payload.initialDeckLossPrevention = state.initialDeckLossPrevention || {};
   payload.initialHandCounts = state.initialHandCounts || {};
   payload.event.occurrenceId = 'entry-' + (entrySequence + 1);
   return payload;

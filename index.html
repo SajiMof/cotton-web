@@ -55,9 +55,13 @@ const basicQuestions={
   no_target:'「相手のクリーチャーを1体選んで破壊する。その後、カードを1枚引く」はどう処理しますか？',
   follow_up:'前の処理を踏まえて、後続処理に進みますか？',
   deck_out:'指定された枚数を1枚ずつ引く途中で、いつ山札切れを判定しますか？',
+  select_protected:'相手の効果で選ばれないクリーチャーは、この破壊の対象になりますか？',
+  power_zero:'パワーの変化とEXライフを確認した後、クリーチャーは残りますか？',
+  replacement_unavailable:'置換先に進めない効果がある場合、どの処理を適用しますか？',
   shield_order:'宣言したシールド能力と通常の誘発を、どの順番で解決しますか？',
   shield_nested:'追加ブレイクで宣言した能力は、いつ解決しますか？',
-  spell_self_move:'スペルサイクリカで唱えたブレイン・チャージャーは、解決後どこに置きますか？'
+  spell_self_move:'スペルサイクリカで唱えたブレイン・チャージャーは、解決後どこに置きますか？',
+  draw_replacement:'複数枚ドローのうち1回分を置換した場合、いつ次のドローに進みますか？'
 };
 const basicPresets=[
   ['B1','バトルゾーンから手札',{basicKind:'departure',origin:'指定なし|バトルゾーン',destination:'指定なし|手札'}],
@@ -68,7 +72,10 @@ const basicPresets=[
   ['B6','3枚までのドローで0枚を選ぶ',{basicKind:'draw',effectCount:'3',drawCount:'0'}],
   ['B7','対象0体の破壊とその後のドロー',{basicKind:'no_target',targetCount:'0'}],
   ['B8','前の処理が置換された場合の「そうしたら」',{basicKind:'follow_up',connector:'そうしたら',attempt:'replaced'}],
-  ['B9','2枚ドローの途中で山札が0枚',{basicKind:'deck_out',drawCount:'2',deckCount:'1',lossPrevention:'no'}]
+  ['B9','2枚ドローの途中で山札が0枚',{basicKind:'deck_out',drawCount:'2',deckCount:'1',lossPrevention:'no'}],
+  ['B10','選ばれないクリーチャーと全体破壊',{basicKind:'select_protected',selectionScope:'all'}],
+  ['B11','EXライフを使ってもパワー0',{basicKind:'power_zero',power:'0',exLife:'yes',powerAfter:'0'}],
+  ['B12','優先候補の置換を実行できない',{basicKind:'replacement_unavailable',firstPossible:'no',fallbackPossible:'yes'}]
 ].map(([id,label,event])=>({id,label,event:{...event,type:'basic'}}));
 const claiash='頂上電融 クライアッシュ“覇星” ’22', skySword='逆転の剣スカイソード';
 const emrakul='引き裂かれし永劫、エムラクール', zainama='DOKIDOKI・ザイナマ';
@@ -107,7 +114,16 @@ const multiplePresets=[
     shieldOriginal:[{player:'自分',kind:'S・トリガー'}],shieldNew:[{player:'相手',kind:'S・トリガー'}]}},
   {id:'M7',label:'スペルサイクリカとチャージャーの置換',turn_owner:'自分',
     board:[{zone:'墓地',card:brainCharger}],
-    event:{type:'guided_multiple',basicKind:'spell_self_move',actor:'自分',resolved:'yes'}}
+    event:{type:'guided_multiple',basicKind:'spell_self_move',actor:'自分',resolved:'yes'}},
+  {id:'M8',label:'誘発能力のドローで山札切れ',turn_owner:'自分',
+    board:[{zone:'手札',card:demonHand}],initialZoneCounts:{自分:{山札:1}},initialDeckLossPrevention:{自分:false},
+    event:{type:'enter',player:'自分',card:'黒怒剣 アゲナグニル',method:'召喚',
+      source_resolved:true,other_pending:false},
+    question:'この登場で誘発した能力をどの順番で解決し、山札が0枚になったらどう処理しますか？'},
+  {id:'M9',label:'複数枚ドローの途中で置換',event:{type:'guided_multiple',basicKind:'draw_replacement',drawCount:'2'}},
+  {id:'M10',label:'追加ブレイクがさらに連鎖',turn_owner:'自分',event:{type:'guided_multiple',
+    basicKind:'shield_order',declarationsConfirmed:'yes',shieldOriginal:[
+      {player:'自分',kind:'S・トリガー'},{player:'自分',kind:'G・ストライク'},{player:'相手',kind:'通常の誘発'}]}}
 ];
 const allPresets=[...presets,...basicPresets,...multiplePresets];
 const normalize=value=>value.normalize('NFKC').toLowerCase().replace(/[\s・]/gu,'').replace(/[ァ-ヶ]/gu,k=>String.fromCharCode(k.charCodeAt(0)-96));
@@ -314,8 +330,11 @@ function renderBoard(){
   }));
 }
 function setEvent(key,value){
-  if(state.event.type==='guided_multiple'&&['eventTurn','resolved','declarationsConfirmed'].includes(key)&&state.event[key]!==value)
+  if(state.event.type==='guided_multiple'&&['eventTurn','resolved','declarationsConfirmed'].includes(key)&&state.event[key]!==value){
     state.event.shieldCompleted=[];
+    state.event.shieldBreaks=[];
+  }
+  if(state.event.basicKind==='draw_replacement'&&key==='drawCount'&&state.event[key]!==value)state.event.drawHistory=[];
   if(state.event.type==='enter'&&['actor','enteredCard'].includes(key)&&state.event[key]!==value)
     delete state.event.enteredExShield;
   if(key==='paymentCard'&&state.event[key]!==value)delete state.event.hyperIds;
@@ -348,14 +367,17 @@ function eventCard(label,key){
 }
 const zoneOptions=[['','不明'],...['自分','相手','持ち主','指定なし'].flatMap(owner=>zones.map(zone=>[owner+'|'+zone,owner==='指定なし'?zone:owner+'の'+zone]))];
 const basicZoneOptions=[['','不明'],...['バトルゾーン','手札','墓地','マナゾーン'].map(zone=>['指定なし|'+zone,zone])];
-function shieldEntries(label,key,kinds){
+function shieldEntries(label,key,kinds,rows=state.event[key]||[],onChange=null){
   const group=element('fieldset');
   group.dataset.inputKey=key;
   group.append(element('legend',label));
-  const rows=state.event[key]||[];
   const update=next=>{
-    state.event.shieldCompleted=[];
-    setEvent(key,next);
+    if(onChange)onChange(next);
+    else{
+      state.event.shieldCompleted=[];
+      state.event.shieldBreaks=[];
+      setEvent(key,next);
+    }
     renderEvent();
   };
   rows.forEach((row,index)=>{
@@ -481,10 +503,13 @@ function renderEvent(){
     fields=[eventSelect('確認したいこと','basicKind',[
       ['','未選択'],['departure','離れた時と破壊された時'],['summon','召喚によって出た時'],
       ['waiting','元の効果と誘発した能力の解決'],['discard','必須の捨て札と手札不足'],['draw','「まで」引く枚数'],
-      ['no_target','対象0体と後続のドロー'],['follow_up','「その後」と「そうしたら」'],['deck_out','複数枚ドロー中の山札切れ']
+      ['no_target','対象0体と後続のドロー'],['follow_up','「その後」と「そうしたら」'],['deck_out','複数枚ドロー中の山札切れ'],
+      ['select_protected','選ばれない能力と全体破壊'],['power_zero','パワー0以下とEXライフ'],
+      ['replacement_unavailable','実行できない置換先']
     ],()=>{
       for(const key of ['origin','destination','method','resolved','effectCount','handCount','drawCount',
-        'targetCount','deckCount','lossPrevention','connector','attempt'])delete state.event[key];
+        'targetCount','deckCount','lossPrevention','connector','attempt','selectionScope','power','powerAfter',
+        'exLife','firstPossible','fallbackPossible'])delete state.event[key];
       renderEvent();
       refresh();
     })];
@@ -502,11 +527,19 @@ function renderEvent(){
     if(kind==='deck_out')fields.push(eventText('指示されたドローの枚数','drawCount','例：2'),
       eventText('処理開始時の山札の残り枚数','deckCount','例：1'),
       eventSelect('敗北を防ぐ効果','lossPrevention',[...optional,['no','なし'],['yes','あり']]));
+    if(kind==='select_protected')fields.push(eventSelect('破壊の処理','selectionScope',
+      [...optional,['target','対象を選んで破壊'],['all','範囲内のすべてを破壊']]));
+    if(kind==='power_zero')fields.push(eventText('現在のパワー','power','例：0'),
+      eventSelect('適用できるEXライフ・シールド','exLife',[...optional,['no','なし'],['yes','あり']]),
+      eventText('EXライフ・シールドが離れた直後のパワー','powerAfter','例：0'));
+    if(kind==='replacement_unavailable')fields.push(
+      eventSelect('優先候補の置換先を実行できるか','firstPossible',[...optional,['no','できない'],['yes','できる']]),
+      eventSelect('実行できる次の置換があるか','fallbackPossible',[...optional,['no','なし'],['yes','あり']]));
   } else if(type==='guided_multiple'){
     const kind=state.event.basicKind;
     fields=[eventSelect('確認したいこと','basicKind',[
       ['','未選択'],['shield_order','同時に宣言したシールド能力'],['shield_nested','シールド能力の処理中に追加ブレイク'],
-      ['spell_self_move','呪文自身の移動置換']
+      ['spell_self_move','呪文自身の移動置換'],['draw_replacement','複数枚ドロー途中の置換']
     ],()=>{
       state.event={type,basicKind:state.event.basicKind};renderEvent();refresh();
     })];
@@ -515,12 +548,26 @@ function renderEvent(){
         shieldEntries(kind==='shield_nested'?'追加ブレイク前からの待機能力':'宣言した能力と待機中の通常の誘発','shieldOriginal',[...shieldKinds,'通常の誘発']));
       if(kind==='shield_nested')fields.push(shieldEntries('追加ブレイクで宣言した能力','shieldNew',shieldKinds),
         eventSelect('追加ブレイクを起こした能力','resolved',[...optional,['no','処理中'],['yes','完了']]));
+      const breaks=state.event.shieldBreaks||[];
+      const completed=(state.event.shieldCompleted||[]).length;
+      const draft=breaks.find(batch=>batch.at===completed);
+      if(draft)fields.push(shieldEntries('今回の追加ブレイクで宣言した能力','shieldBreaks',shieldKinds,draft.rows,next=>{
+        setEvent('shieldBreaks',breaks.map(batch=>batch===draft?{...batch,rows:next}:batch));
+      }),btn('今回の追加ブレイクの入力を取り消す',()=>{
+        setEvent('shieldBreaks',breaks.filter(batch=>batch!==draft));renderEvent();
+      }));
     }else if(kind==='spell_self_move'){
       fields.push(eventSelect('呪文を唱えたプレイヤー','actor',[...optional,...players],renderEvent),
         eventSelect('唱える前に墓地にあったブレイン・チャージャー','executionRef',[['','未選択'],
           ...entries().filter(row=>row.player===state.event.actor&&row.zone==='墓地'&&name(row.item)===brainCharger)
             .map(row=>[String(row.item.id),brainCharger+'［個体 '+row.item.id+'］'])]),
-        eventSelect('スペルサイクリカで唱えた呪文の処理','resolved',[...optional,['yes','ドローまで完了']]));
+        eventSelect('スペルサイクリカで唱えた呪文の処理','resolved',[...optional,['yes','ドローまで完了']]),
+        eventSelect('チャージャーのマナへの移動','firstPossible',
+          [['','制限なし'],['no','実行できない']]),
+        eventSelect('マナへ置けない場合、手札へ加えられるか','fallbackPossible',
+          [...optional,['no','加えられない'],['yes','加えられる']]));
+    }else if(kind==='draw_replacement'){
+      fields.push(eventText('指示されたドローの枚数','drawCount','例：2'));
     }
   } else fields=[eventText('起きた処理','causeNote')];
   $('event').replaceChildren(...fields);
@@ -567,6 +614,7 @@ function eventData(){
   const own=key=>event[key]||null;
   const catalogCard=key=>event[key]?cardData({card:event[key]}):null;
   const yesNo=key=>event[key]?event[key]==='yes':null;
+  const number=key=>/^-?\d+$/.test(event[key]||'')&&Number.isSafeInteger(Number(event[key]))?Number(event[key]):null;
   const base={type:event.type,turn:own('eventTurn')||state.turn,step:own('eventStep')||state.step};
   if(event.type==='pending_destruction'||event.type==='mana_payment')base.replacementChoice=own('replacementChoice');
   if(event.type==='move'||event.type==='pending_destruction'){
@@ -606,11 +654,15 @@ function eventData(){
     Object.assign(base,{kind:own('basicKind'),origin:parseLocation(event.origin),destination:parseLocation(event.destination),
       method:own('method'),sourceResolved:yesNo('resolved'),count:count('effectCount'),handCount:count('handCount'),drawCount:count('drawCount'),
       targetCount:count('targetCount'),deckCount:count('deckCount'),lossPrevention:yesNo('lossPrevention'),
-      connector:own('connector'),attempt:own('attempt')});
+      connector:own('connector'),attempt:own('attempt'),selectionScope:own('selectionScope'),
+      power:number('power'),powerAfter:number('powerAfter'),exLife:yesNo('exLife'),
+      firstPossible:yesNo('firstPossible'),fallbackPossible:yesNo('fallbackPossible')});
   }else if(event.type==='guided_multiple'){
     Object.assign(base,{kind:own('basicKind'),sourceResolved:yesNo('resolved'),declarationsConfirmed:yesNo('declarationsConfirmed'),
       shieldOriginal:event.shieldOriginal||[],shieldNew:event.shieldNew||[],shieldCompleted:event.shieldCompleted||[],
-      player:own('actor'),spellId:own('executionRef')});
+      shieldBreaks:event.shieldBreaks||[],player:own('actor'),spellId:own('executionRef'),
+      firstPossible:yesNo('firstPossible'),fallbackPossible:yesNo('fallbackPossible'),
+      drawCount:number('drawCount'),drawHistory:event.drawHistory||[]});
   }else base.description=own('causeNote');
   return base;
 }
@@ -684,6 +736,8 @@ function resolveZone(value){
 }
 function loadPreset(form){
   state=blank();state.turn=form.turn_owner||'不明';state.question=form.question||'';
+  if(form.initialZoneCounts)state.initialZoneCounts=structuredClone(form.initialZoneCounts);
+  if(form.initialDeckLossPrevention)state.initialDeckLossPrevention={...form.initialDeckLossPrevention};
   for(const {player='自分',zone,card:label,...flags} of form.board||[]){
     const card=byName.get(label);
     (state.board[player][zone]??=[]).push(card?{id:++serial,card,...flags}:{id:++serial,kind:'クリーチャー',label});
@@ -741,7 +795,10 @@ function renderAll(){
       state.turn=owner;
       delete state.event.replacementChoice;
       delete state.event.massReplacementChoices;
-      if(state.event.type==='guided_multiple')state.event.shieldCompleted=[];
+      if(state.event.type==='guided_multiple'){
+        state.event.shieldCompleted=[];
+        state.event.shieldBreaks=[];
+      }
       refresh();
     };label.append(input,owner==='不明'?'不明':owner+'のターン');return label;
   }));
@@ -796,7 +853,7 @@ $('count').textContent='カードリスト '+byName.size.toLocaleString('ja-JP')
 renderAll();
 </script>
 <script src="./api-config.js"></script>
-<script src="./wisdom_web_assets/pending-history.js?v=609ca168"></script>
-<script src="./wisdom_web_assets/judge-client.js?v=16083d57"></script>
-<script src="./wisdom_web_assets/judge-controls.js?v=40ff5155"></script>
+<script src="./wisdom_web_assets/pending-history.js?v=86d5976e"></script>
+<script src="./wisdom_web_assets/judge-client.js?v=9663c001"></script>
+<script src="./wisdom_web_assets/judge-controls.js?v=b1a7eaed"></script>
 </html>
