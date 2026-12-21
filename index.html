@@ -44,14 +44,20 @@ const presets=JSON.parse($('preset-data').textContent);
 const players=['自分','相手'];
 const zones=['バトルゾーン','手札','墓地','マナゾーン','シールドゾーン','山札','超次元ゾーン','超GRゾーン','その他'];
 const steps=['不明','ターン開始時','ドローステップ','マナチャージステップ','メインステップ','攻撃ステップ','ターン終了時'];
-const types={move:'ゾーン移動',pending_destruction:'破壊されようとしている',tap_replacement:'確定したタップ置換の記録',mana_arrival:'マナゾーンへの移動の記録',spell_departure:'呪文の解決による移動の記録',mana_payment:'召喚・呪文のマナ支払い',enter:'カードがバトルゾーンに出た',deck:'山札を公開・実行',basic:'基本裁定',other:'その他／未指定'};
+const types={move:'ゾーン移動',pending_destruction:'破壊されようとしている',tap_replacement:'確定したタップ置換の記録',mana_arrival:'マナゾーンへの移動の記録',spell_departure:'呪文の解決による移動の記録',mana_payment:'召喚・呪文のマナ支払い',enter:'カードがバトルゾーンに出た',deck:'山札を公開・実行',basic:'基本裁定',guided_multiple:'複数効果の裁定',other:'その他／未指定'};
 const presetLabels=['ジャオウガ – 破壊時の誘発','クリムゾン・ハンマー – 破壊','クエイクス – 手札から墓地','エターナル・Ω – 通常の破壊','エターナル・Ω – 置換効果','誘発順 – 自分のターン','誘発順 – 相手のターン','輪廻虹災 – ドロー','輪廻虹災 – 実行順'];
 const basicQuestions={
   departure:'確定した移動で「離れた時」と「破壊された時」のどちらが誘発しますか？',
   summon:'「召喚によって出た時」の能力は誘発しますか？',
   waiting:'誘発条件を満たした能力は、今すぐ解決できますか？',
   discard:'「手札を指定枚数捨てる」という効果で、何枚捨てますか？',
-  draw:'「カードを指定枚数まで引く」という効果で、この枚数を選べますか？'
+  draw:'「カードを指定枚数まで引く」という効果で、この枚数を選べますか？',
+  no_target:'「相手のクリーチャーを1体選んで破壊する。その後、カードを1枚引く」はどう処理しますか？',
+  follow_up:'前の処理を踏まえて、後続処理に進みますか？',
+  deck_out:'指定された枚数を1枚ずつ引く途中で、いつ山札切れを判定しますか？',
+  shield_order:'宣言したシールド能力と通常の誘発を、どの順番で解決しますか？',
+  shield_nested:'追加ブレイクで宣言した能力は、いつ解決しますか？',
+  spell_self_move:'スペルサイクリカで唱えたブレイン・チャージャーは、解決後どこに置きますか？'
 };
 const basicPresets=[
   ['B1','バトルゾーンから手札',{basicKind:'departure',origin:'指定なし|バトルゾーン',destination:'指定なし|手札'}],
@@ -59,11 +65,16 @@ const basicPresets=[
   ['B3','召喚せずに出した',{basicKind:'summon',method:'召喚せずに出した'}],
   ['B4','元の効果の処理中',{basicKind:'waiting',resolved:'no'}],
   ['B5','手札1枚で2枚捨てる指示',{basicKind:'discard',effectCount:'2',handCount:'1'}],
-  ['B6','3枚までのドローで0枚を選ぶ',{basicKind:'draw',effectCount:'3',drawCount:'0'}]
+  ['B6','3枚までのドローで0枚を選ぶ',{basicKind:'draw',effectCount:'3',drawCount:'0'}],
+  ['B7','対象0体の破壊とその後のドロー',{basicKind:'no_target',targetCount:'0'}],
+  ['B8','前の処理が置換された場合の「そうしたら」',{basicKind:'follow_up',connector:'そうしたら',attempt:'replaced'}],
+  ['B9','2枚ドローの途中で山札が0枚',{basicKind:'deck_out',drawCount:'2',deckCount:'1',lossPrevention:'no'}]
 ].map(([id,label,event])=>({id,label,event:{...event,type:'basic'}}));
 const claiash='頂上電融 クライアッシュ“覇星” ’22', skySword='逆転の剣スカイソード';
 const emrakul='引き裂かれし永劫、エムラクール', zainama='DOKIDOKI・ザイナマ';
 const demonHand='デーモン・ハンド';
+const brainCharger='ブレイン・チャージャー';
+const shieldKinds=['S・トリガー','G・ストライク','S・バック','サバキZ'];
 const multiplePresets=[
   {id:'M1',label:'同時誘発と個体ごとの解決',turn_owner:'自分',
     board:[{zone:'バトルゾーン',card:claiash},{zone:'バトルゾーン',card:claiash}],
@@ -87,7 +98,16 @@ const multiplePresets=[
       {player:'相手',zone:'バトルゾーン',card:zainama}],
     event:{type:'enter',player:'自分',card:skySword,method:'召喚',origin_zone:'マナゾーン',
       mana_tapped:true,source_resolved:true,other_pending:false},
-    question:'登場で誘発した能力とバトル後の能力をどの順番で解決しますか？'}
+    question:'登場で誘発した能力とバトル後の能力をどの順番で解決しますか？'},
+  {id:'M5',label:'シールド能力をまとめて宣言',turn_owner:'相手',event:{type:'guided_multiple',
+    basicKind:'shield_order',declarationsConfirmed:'yes',shieldOriginal:[
+      ...shieldKinds.slice(0,3).map(kind=>({player:'自分',kind})),{player:'相手',kind:'通常の誘発'}]}},
+  {id:'M6',label:'シールド能力の処理中に追加ブレイク',turn_owner:'自分',event:{type:'guided_multiple',
+    basicKind:'shield_nested',declarationsConfirmed:'yes',resolved:'no',
+    shieldOriginal:[{player:'自分',kind:'S・トリガー'}],shieldNew:[{player:'相手',kind:'S・トリガー'}]}},
+  {id:'M7',label:'スペルサイクリカとチャージャーの置換',turn_owner:'自分',
+    board:[{zone:'墓地',card:brainCharger}],
+    event:{type:'guided_multiple',basicKind:'spell_self_move',actor:'自分',resolved:'yes'}}
 ];
 const allPresets=[...presets,...basicPresets,...multiplePresets];
 const normalize=value=>value.normalize('NFKC').toLowerCase().replace(/[\s・]/gu,'').replace(/[ァ-ヶ]/gu,k=>String.fromCharCode(k.charCodeAt(0)-96));
@@ -294,6 +314,8 @@ function renderBoard(){
   }));
 }
 function setEvent(key,value){
+  if(state.event.type==='guided_multiple'&&['eventTurn','resolved','declarationsConfirmed'].includes(key)&&state.event[key]!==value)
+    state.event.shieldCompleted=[];
   if(state.event.type==='enter'&&['actor','enteredCard'].includes(key)&&state.event[key]!==value)
     delete state.event.enteredExShield;
   if(key==='paymentCard'&&state.event[key]!==value)delete state.event.hyperIds;
@@ -326,6 +348,26 @@ function eventCard(label,key){
 }
 const zoneOptions=[['','不明'],...['自分','相手','持ち主','指定なし'].flatMap(owner=>zones.map(zone=>[owner+'|'+zone,owner==='指定なし'?zone:owner+'の'+zone]))];
 const basicZoneOptions=[['','不明'],...['バトルゾーン','手札','墓地','マナゾーン'].map(zone=>['指定なし|'+zone,zone])];
+function shieldEntries(label,key,kinds){
+  const group=element('fieldset');
+  group.dataset.inputKey=key;
+  group.append(element('legend',label));
+  const rows=state.event[key]||[];
+  const update=next=>{
+    state.event.shieldCompleted=[];
+    setEvent(key,next);
+    renderEvent();
+  };
+  rows.forEach((row,index)=>{
+    const edit=(field,value)=>update(rows.map((item,i)=>i===index?{...item,[field]:value}:item));
+    group.append(element('div','能力 '+String(index+1),'muted'),
+      selectField('プレイヤー '+String(index+1),players,row.player,value=>edit('player',value)),
+      selectField('能力の種類 '+String(index+1),kinds,row.kind,value=>edit('kind',value)),
+      btn('能力 '+String(index+1)+' を削除',()=>update(rows.filter((_,i)=>i!==index))));
+  });
+  group.append(btn('能力を追加',()=>update([...rows,{player:'自分',kind:kinds[0]}])));
+  return group;
+}
 function renderEvent(){
   const type=state.event.type, optional=[['','不明']];
   let fields=[];
@@ -438,9 +480,11 @@ function renderEvent(){
     const kind=state.event.basicKind;
     fields=[eventSelect('確認したいこと','basicKind',[
       ['','未選択'],['departure','離れた時と破壊された時'],['summon','召喚によって出た時'],
-      ['waiting','元の効果と誘発した能力の解決'],['discard','必須の捨て札と手札不足'],['draw','「まで」引く枚数']
+      ['waiting','元の効果と誘発した能力の解決'],['discard','必須の捨て札と手札不足'],['draw','「まで」引く枚数'],
+      ['no_target','対象0体と後続のドロー'],['follow_up','「その後」と「そうしたら」'],['deck_out','複数枚ドロー中の山札切れ']
     ],()=>{
-      for(const key of ['origin','destination','method','resolved','effectCount','handCount','drawCount'])delete state.event[key];
+      for(const key of ['origin','destination','method','resolved','effectCount','handCount','drawCount',
+        'targetCount','deckCount','lossPrevention','connector','attempt'])delete state.event[key];
       renderEvent();
       refresh();
     })];
@@ -451,6 +495,33 @@ function renderEvent(){
     if(kind==='discard')fields.push(eventText('指示された捨て札の枚数','effectCount','例：2'),
       eventText('処理直前の手札総枚数','handCount','例：0'));
     if(kind==='draw')fields.push(eventText('引ける上限枚数','effectCount','例：3'),eventText('選びたい枚数','drawCount','例：0'));
+    if(kind==='no_target')fields.push(eventText('選べる相手クリーチャーの数','targetCount','例：0'));
+    if(kind==='follow_up')fields.push(eventSelect('後続処理のつなぎ方','connector',[...optional,'その後','そうしたら']),
+      eventSelect('前の処理の状況','attempt',[...optional,['done','実行した'],['replaced','試みたが、置換された'],
+        ['unavailable','試みたが、実行できなかった'],['declined','任意の処理を行わないと選んだ']]));
+    if(kind==='deck_out')fields.push(eventText('指示されたドローの枚数','drawCount','例：2'),
+      eventText('処理開始時の山札の残り枚数','deckCount','例：1'),
+      eventSelect('敗北を防ぐ効果','lossPrevention',[...optional,['no','なし'],['yes','あり']]));
+  } else if(type==='guided_multiple'){
+    const kind=state.event.basicKind;
+    fields=[eventSelect('確認したいこと','basicKind',[
+      ['','未選択'],['shield_order','同時に宣言したシールド能力'],['shield_nested','シールド能力の処理中に追加ブレイク'],
+      ['spell_self_move','呪文自身の移動置換']
+    ],()=>{
+      state.event={type,basicKind:state.event.basicKind};renderEvent();refresh();
+    })];
+    if(kind==='shield_order'||kind==='shield_nested'){
+      fields.push(eventSelect('使用するシールド能力の宣言','declarationsConfirmed',[...optional,['yes','すべて宣言済み']]),
+        shieldEntries(kind==='shield_nested'?'追加ブレイク前からの待機能力':'宣言した能力と待機中の通常の誘発','shieldOriginal',[...shieldKinds,'通常の誘発']));
+      if(kind==='shield_nested')fields.push(shieldEntries('追加ブレイクで宣言した能力','shieldNew',shieldKinds),
+        eventSelect('追加ブレイクを起こした能力','resolved',[...optional,['no','処理中'],['yes','完了']]));
+    }else if(kind==='spell_self_move'){
+      fields.push(eventSelect('呪文を唱えたプレイヤー','actor',[...optional,...players],renderEvent),
+        eventSelect('唱える前に墓地にあったブレイン・チャージャー','executionRef',[['','未選択'],
+          ...entries().filter(row=>row.player===state.event.actor&&row.zone==='墓地'&&name(row.item)===brainCharger)
+            .map(row=>[String(row.item.id),brainCharger+'［個体 '+row.item.id+'］'])]),
+        eventSelect('スペルサイクリカで唱えた呪文の処理','resolved',[...optional,['yes','ドローまで完了']]));
+    }
   } else fields=[eventText('起きた処理','causeNote')];
   $('event').replaceChildren(...fields);
   $('event-time').replaceChildren(eventSelect('出来事当時のターン','eventTurn',[['','現在と同じ'],...players,'不明']),
@@ -533,7 +604,13 @@ function eventData(){
   }else if(event.type==='basic'){
     const count=key=>/^\d+$/.test(event[key]||'')&&Number.isSafeInteger(Number(event[key]))?Number(event[key]):null;
     Object.assign(base,{kind:own('basicKind'),origin:parseLocation(event.origin),destination:parseLocation(event.destination),
-      method:own('method'),sourceResolved:yesNo('resolved'),count:count('effectCount'),handCount:count('handCount'),drawCount:count('drawCount')});
+      method:own('method'),sourceResolved:yesNo('resolved'),count:count('effectCount'),handCount:count('handCount'),drawCount:count('drawCount'),
+      targetCount:count('targetCount'),deckCount:count('deckCount'),lossPrevention:yesNo('lossPrevention'),
+      connector:own('connector'),attempt:own('attempt')});
+  }else if(event.type==='guided_multiple'){
+    Object.assign(base,{kind:own('basicKind'),sourceResolved:yesNo('resolved'),declarationsConfirmed:yesNo('declarationsConfirmed'),
+      shieldOriginal:event.shieldOriginal||[],shieldNew:event.shieldNew||[],shieldCompleted:event.shieldCompleted||[],
+      player:own('actor'),spellId:own('executionRef')});
   }else base.description=own('causeNote');
   return base;
 }
@@ -565,7 +642,7 @@ function refresh(){
   const event=eventData(),missing=[];
   missingInputKeys=[];
   const requireInput=(key,message)=>{missingInputKeys.push(key);missing.push(message);};
-  const guided=event.type==='basic';
+  const guided=event.type==='basic'||event.type==='guided_multiple';
   const question=guided?(basicQuestions[event.kind]||''):state.question.trim();
   $('question').readOnly=guided;
   if(guided||$('question').value!==state.question)$('question').value=guided?question:state.question;
@@ -612,8 +689,12 @@ function loadPreset(form){
     (state.board[player][zone]??=[]).push(card?{id:++serial,card,...flags}:{id:++serial,kind:'クリーチャー',label});
   }
   const event=form.event;state.event={type:event.type};
-  if(event.type==='basic'){
+  if(event.type==='basic'||event.type==='guided_multiple'){
     state.event={...event};
+    if(event.basicKind==='spell_self_move'){
+      const source=entries().find(row=>row.player===event.actor&&row.zone==='墓地'&&name(row.item)===brainCharger);
+      if(source)state.event.executionRef=String(source.item.id);
+    }
   }else if(event.type==='move'||event.type==='pending_destruction'){
     const cause=entries().find(row=>row.item.card&&event.cause.includes(row.item.card[0]));
     const mentioned=event.cause.match(/《([^》]+)》/)?.[1];
@@ -660,6 +741,7 @@ function renderAll(){
       state.turn=owner;
       delete state.event.replacementChoice;
       delete state.event.massReplacementChoices;
+      if(state.event.type==='guided_multiple')state.event.shieldCompleted=[];
       refresh();
     };label.append(input,owner==='不明'?'不明':owner+'のターン');return label;
   }));
@@ -715,6 +797,6 @@ renderAll();
 </script>
 <script src="./api-config.js"></script>
 <script src="./wisdom_web_assets/pending-history.js?v=609ca168"></script>
-<script src="./wisdom_web_assets/judge-client.js?v=96889c09"></script>
+<script src="./wisdom_web_assets/judge-client.js?v=16083d57"></script>
 <script src="./wisdom_web_assets/judge-controls.js?v=40ff5155"></script>
 </html>

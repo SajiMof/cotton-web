@@ -154,6 +154,7 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
       return;
     }
     if (data.status === 'hold') {
+      if (payload.event.type === 'guided_multiple') resolutionActions.replaceChildren();
       answer.textContent = data.text + '\n' + data.issues.join('、') + pending;
       if (data.battle_replacement && resolution && battleAction) {
         resolutionActions.replaceChildren();
@@ -183,6 +184,17 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
       manualActions = data.manual_actions || {};
       renderInitialCounts();
       savePendingSession();
+    }
+    for (const item of data.shield_choices || []) {
+      resolutionActions.append(btn(item.label + 'の解決を記録', () => {
+        if ($('json').textContent !== formSnapshot) {
+          answer.textContent = 'フォームが変わりました。裁定を再確認してください。';
+          resolutionActions.replaceChildren();
+          return;
+        }
+        setEvent('shieldCompleted', [...(state.event.shieldCompleted || []), item.id]);
+        requestRuling();
+      }));
     }
     for (const item of data.pending_abilities || []) {
       const grStep = data.gr_choices?.[item.abilityId];
