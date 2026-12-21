@@ -59,10 +59,11 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
   if (manualAction) payload.manualAction = manualAction;
   answer.textContent = '';
   if (payload.missingFields.length) {
-    $('warnings').scrollIntoView({block:'nearest'});
+    (showRequiredInputs(missingInputKeys) || $('warnings')).scrollIntoView({block:'nearest'});
     answer.textContent = '追加入力してください：' + payload.missingFields.join('、');
     return;
   }
+  showRequiredInputs([]);
   submit.disabled = true;
   answer.textContent = '根拠を検索して回答を生成しています…';
   try {
@@ -88,12 +89,16 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
       : '';
     if (data.status === 'waiting') {
       resolutionActions.replaceChildren();
+      if ($('json').textContent === formSnapshot) showRequiredInputs(data.missing_fields || []);
       answer.textContent = data.text + pending + (data.missing.length ? '\n' + data.missing.join('、') : '');
       return;
     }
     if (data.status === 'clarify') {
       resolutionActions.replaceChildren();
       answer.textContent = '追加入力してください：' + data.missing.join('、') + pending;
+      if ($('json').textContent === formSnapshot) {
+        showRequiredInputs(data.missing_fields || [])?.scrollIntoView({block:'nearest'});
+      }
       for (const option of data.replacement_choices || []) {
         const button = document.createElement('button');
         button.textContent = option.label;

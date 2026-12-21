@@ -3,6 +3,8 @@
 <title>cotton | 対戦状況フォーム</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f4f6fb;color:#202a43;font:15px/1.55 system-ui,sans-serif}header{background:#202b51;color:white;padding:20px}h1{font-size:23px;margin:auto;max-width:1120px}h1 small{color:#d9e2ff;font-size:14px;font-weight:500;margin-left:12px}main{max-width:1150px;margin:auto;padding:18px;display:grid;gap:15px}section,article{padding:15px;background:white;border:1px solid #dce2ed;border-radius:12px}h2{font-size:18px;margin:0 0 12px}h3{margin:0 0 10px;font-size:16px}.grid,.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.row,.cards{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.spread{justify-content:space-between}.spread h2{margin:0}.head{margin-bottom:12px}.own{background:#ebf2ff}.opp{background:#fff0f0}.zone{padding:10px;background:white;border:1px solid #dbe3f0;border-radius:8px;margin:0 0 8px}.zone .cards{margin-top:8px}.card{position:relative;min-width:0;max-width:100%}.card summary{list-style:none;background:#e9edff;border:1px solid #c7d3f2;padding:5px 8px;border-radius:6px;cursor:pointer;overflow-wrap:anywhere}.opp .card summary{background:#ffe8e9;border-color:#f3cbd0}.menu{position:absolute;z-index:2;background:white;padding:7px;box-shadow:0 3px 14px #202a4340;border-radius:7px;min-width:200px;display:flex;flex-wrap:wrap;gap:4px}.field{display:grid;gap:4px;margin:0 0 9px;min-width:0}.field span,.muted{font-size:13px;color:#536078}input,textarea,button,select{font:inherit;color:inherit}input:not([type=radio]),textarea,select{width:100%;padding:7px 9px;border:1px solid #c6cedd;border-radius:7px;background:white}textarea{resize:vertical;min-height:78px}.row select{width:auto;max-width:100%}button{cursor:pointer;padding:6px 9px;background:white;border:1px solid #c6cedd;border-radius:7px}button:hover{background:#edf1ff}.main{background:#3a4fa1;color:white;border-color:#3a4fa1}.main:hover{background:#2b3e85}.tiny{font-size:12px;padding:3px 6px}:focus-visible{outline:2px solid #445ebe;outline-offset:2px}dialog{border:1px solid #dce2ed;border-radius:12px;width:min(570px,calc(100% - 24px));color:inherit}dialog::backdrop{background:#17224394}#results{max-height:270px;overflow:auto;display:grid;gap:4px;margin:8px 0}#results button{text-align:left}.warn{color:#844619;font-size:13px}.warn:empty{display:none}#preview{min-height:130px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f4f9;padding:8px;font-size:12px}#status{position:fixed;right:12px;bottom:12px;padding:8px 12px;background:#202b51;color:white;border-radius:7px;z-index:5}#status:empty{display:none}@media(max-width:650px){.grid,.fields{grid-template-columns:1fr}main{padding:10px}h1 small{display:block;margin:0}.menu{max-width:85vw}}
+.needs-input{background:#fff4da;box-shadow:0 0 0 2px #aa5700;border-radius:7px;padding:5px}
+.needs-input [data-input-marker]{font-size:12px;font-weight:700;color:#783b00}
 </style>
 <header><h1>cotton <small>対戦状況フォーム</small></h1></header>
 <main>
@@ -13,9 +15,9 @@
 <section><div class="row spread head"><h2>出来事の直前の盤面</h2><span class="muted" id="count"></span></div><div id="board" class="grid"></div></section>
 <section><h2>何が起きたか</h2><label class="field"><span>処理の種類</span><select id="event-type"></select></label><div id="event" class="fields"></div>
 <details><summary>出来事当時のターン・ステップを指定</summary><div id="event-time" class="fields"></div></details></section>
-<section><h2>状況の説明と質問</h2><label class="field"><span>状況の説明</span><textarea id="notes" placeholder="選択欄で指定しきれなかった条件など"></textarea></label>
+<section><h2>状況の説明と質問</h2><label class="field" data-input-key="notes"><span>状況の説明</span><textarea id="notes" placeholder="選択欄で指定しきれなかった条件など"></textarea></label>
 <div class="row"><button id="insert">カード名を検索して挿入</button><div id="inline" class="row"></div></div>
-<label class="field"><span>聞きたいこと</span><textarea id="question" placeholder="この移動は破壊として扱いますか？"></textarea></label></section>
+<label class="field" data-input-key="question"><span>聞きたいこと</span><textarea id="question" placeholder="この移動は破壊として扱いますか？"></textarea></label></section>
 <section><div class="row spread head"><h2>質問文のプレビュー</h2><button id="copy-text" class="main">質問文をコピー</button></div>
 <p id="warnings" class="warn" role="status"></p><textarea id="preview" readonly aria-label="生成された質問文"></textarea>
 <details><summary>裁定用データを確認</summary><div class="row"><button id="copy-json">JSONをコピー</button><button id="download">JSONを保存</button></div><pre id="json"></pre></details>
@@ -87,6 +89,43 @@ function selectField(label,entries,value,fn){
 }
 function blank(){return {turn:'不明',step:'不明',board:{自分:{},相手:{}},event:{type:'move'},notes:'',question:''};}
 let state=blank(), serial=0, pickerAction, cursor=[0,0], timer;
+let missingInputKeys=[], inputCheck=null;
+const inputValue=key=>key==='question'||key==='notes'?state[key]:state.event[key];
+function showRequiredInputs(keys){
+  inputCheck={form:state,event:state.event,values:new Map(keys.map(key=>[key,inputValue(key)]))};
+  const first=updateRequiredInputs();
+  const details=first?.closest('details');
+  if(details)details.open=true;
+  return first;
+}
+function updateRequiredInputs(){
+  if(!inputCheck)return null;
+  if(inputCheck.form!==state||inputCheck.event!==state.event)inputCheck.values.clear();
+  for(const [key,value] of inputCheck.values){
+    if(inputValue(key)!==value&&!missingInputKeys.includes(key))inputCheck.values.delete(key);
+  }
+  let first=null;
+  for(const field of document.querySelectorAll('[data-input-key]')){
+    const required=inputCheck.values.has(field.dataset.inputKey);
+    field.classList.toggle('needs-input',required);
+    const control=field.querySelector('select, input, textarea, button');
+    const marker=field.querySelector('[data-input-marker]');
+    if(required){
+      control?.setAttribute('aria-invalid','true');
+      if(!marker){
+        const badge=element('span','要確認');
+        badge.setAttribute('data-input-marker','');badge.setAttribute('aria-hidden','true');
+        field.append(badge);
+      }
+      first??=field;
+    }else if(marker){
+      control?.removeAttribute('aria-invalid');
+      marker.remove();
+    }
+  }
+  if(!inputCheck.values.size)inputCheck=null;
+  return first;
+}
 const name=item=>item.card?item.card[0]:item.label||'名称不明の'+item.kind;
 const cardLabel=item=>item.card?'《'+name(item)+'》':name(item);
 function notice(text){clearTimeout(timer);$('status').textContent=text;timer=setTimeout(()=>$('status').textContent='',2500);}
@@ -222,17 +261,20 @@ function setEvent(key,value){
   state.event[key]=value;refresh();
 }
 function eventSelect(label,key,values,after){
-  return selectField(label,values,state.event[key]||'',value=>{setEvent(key,value);if(after)after(value);});
+  const wrapper=selectField(label,values,state.event[key]||'',value=>{setEvent(key,value);if(after)after(value);});
+  wrapper.setAttribute('data-input-key',key);return wrapper;
 }
 function eventText(label,key,placeholder){
   const input=element('input');input.value=state.event[key]||'';input.placeholder=placeholder||'';
-  input.oninput=()=>setEvent(key,input.value);return field(label,input);
+  input.oninput=()=>setEvent(key,input.value);
+  const wrapper=field(label,input);wrapper.setAttribute('data-input-key',key);return wrapper;
 }
 function refField(label,key,after){
   return eventSelect(label,key,[['','未選択'],...entries().map(({player,zone,item,position})=>[String(item.id),[player,zone,position+'枚目',name(item)].join(' · ')])],after);
 }
 function eventCard(label,key){
   const group=element('div',undefined,'field');group.append(element('span',label));
+  group.setAttribute('data-input-key',key);
   const row=element('div',undefined,'row'), card=state.event[key];
   row.append(btn(card?'《'+card[0]+'》':'カード名を検索',()=>choose(label,item=>{setEvent(key,item.card);renderEvent();})));
   if(card)row.append(btn('解除',()=>{setEvent(key,null);renderEvent();},'tiny'));
@@ -350,6 +392,7 @@ function renderEvent(){
   $('event').replaceChildren(...fields);
   $('event-time').replaceChildren(eventSelect('出来事当時のターン','eventTurn',[['','現在と同じ'],...players,'不明']),
     eventSelect('出来事当時のステップ','eventStep',[['','現在と同じ'],...steps]));
+  updateRequiredInputs();
 }
 function boardChanged(){
   delete state.event.replacementChoice;
@@ -445,21 +488,27 @@ function phrase(event){
 }
 function refresh(){
   const event=eventData(),missing=[];
+  missingInputKeys=[];
+  const requireInput=(key,message)=>{missingInputKeys.push(key);missing.push(message);};
   const data={schemaVersion:1,boardTiming:'before_event',turn:{player:state.turn,step:state.step},
     board:players.map(player=>({player,zones:Object.entries(state.board[player]).map(([zone,items])=>({zone,cards:items.map(cardData)}))})),
     event,description:state.notes.trim(),question:state.question.trim(),missingFields:missing};
-  if(!data.question&&event.type!=='tap_replacement')missing.push('聞きたいこと');
+  if(!data.question&&event.type!=='tap_replacement')requireInput('question','聞きたいこと');
   const unknownNames=[...data.description.matchAll(/《([^》]+)》/gu)].map(match=>match[1]).filter(name=>!byName.has(name));
-  for(const name of new Set(unknownNames))missing.push('正式名称を確認：'+name);
-  if(event.type==='move'){if(!event.origin)missing.push('移動元');if(!event.destination)missing.push('移動先');}
-  if(event.type==='pending_destruction'&&!event.method)missing.push('破壊が起きる理由');
-  if(event.type==='enter'){
-    if(!event.method)missing.push('出した方法');
-    if(event.turn==='不明'&&/どちら.*先|解決.*順/.test(data.question))missing.push('出来事当時のターン');
+  for(const name of new Set(unknownNames))requireInput('notes','正式名称を確認：'+name);
+  if(event.type==='move'){
+    if(!event.origin)requireInput('origin','移動元');
+    if(!event.destination)requireInput('destination','移動先');
   }
-  if(event.type==='deck'&&/何枚目/.test(data.question)&&!event.revealed)missing.push('公開した枚数');
+  if(event.type==='pending_destruction'&&!event.method)requireInput('method','破壊が起きる理由');
+  if(event.type==='enter'){
+    if(!event.method)requireInput('method','出した方法');
+    if(event.turn==='不明'&&/どちら.*先|解決.*順/.test(data.question))requireInput('eventTurn','出来事当時のターン');
+  }
+  if(event.type==='deck'&&/何枚目/.test(data.question)&&!event.revealed)requireInput('revealed','公開した枚数');
   if(event.type==='move'&&event.target&&event.origin&&
-    (event.origin.zone!==event.target.zone||(players.includes(event.origin.owner)&&event.origin.owner!==event.target.player)))missing.push('対象の盤面位置と移動元が一致していません');
+    (event.origin.zone!==event.target.zone||(players.includes(event.origin.owner)&&event.origin.owner!==event.target.player)))
+    requireInput('origin','対象の盤面位置と移動元が一致していません');
   const lines=[];
   if(state.turn!=='不明')lines.push(state.turn+'のターンです。');
   if(state.step!=='不明')lines.push('現在のステップは'+state.step+'です。');
@@ -471,6 +520,7 @@ function refresh(){
   lines.push(phrase(event),data.description,data.question);
   $('preview').value=lines.filter(Boolean).join('\n');$('warnings').textContent=missing.length?'要確認：'+missing.join('、'):'';
   $('json').textContent=JSON.stringify(data,null,2);
+  updateRequiredInputs();
 }
 function resolveZone(value){
   const owner=['自分','相手','持ち主'].find(x=>value.startsWith(x+'の'));
@@ -573,6 +623,6 @@ renderAll();
 </script>
 <script src="./api-config.js"></script>
 <script src="./wisdom_web_assets/pending-history.js?v=609ca168"></script>
-<script src="./wisdom_web_assets/judge-client.js?v=2214999e"></script>
+<script src="./wisdom_web_assets/judge-client.js?v=ddfde4b5"></script>
 <script src="./wisdom_web_assets/judge-controls.js?v=9c0f3a80"></script>
 </html>
