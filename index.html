@@ -61,7 +61,35 @@ const basicPresets=[
   ['B5','手札1枚で2枚捨てる指示',{basicKind:'discard',effectCount:'2',handCount:'1'}],
   ['B6','3枚までのドローで0枚を選ぶ',{basicKind:'draw',effectCount:'3',drawCount:'0'}]
 ].map(([id,label,event])=>({id,label,event:{...event,type:'basic'}}));
-const allPresets=[...presets,...basicPresets];
+const claiash='頂上電融 クライアッシュ“覇星” ’22', skySword='逆転の剣スカイソード';
+const emrakul='引き裂かれし永劫、エムラクール', zainama='DOKIDOKI・ザイナマ';
+const demonHand='デーモン・ハンド';
+const multiplePresets=[
+  {id:'M1',label:'同時誘発と個体ごとの解決',turn_owner:'自分',
+    board:[{zone:'バトルゾーン',card:claiash},{zone:'バトルゾーン',card:claiash}],
+    event:{type:'enter',player:'相手',card:skySword,method:'別の効果',mana_tapped:false,
+      source_resolved:true,other_pending:false},
+    question:'この登場で同時に誘発した能力をどの順番で解決しますか？'},
+  {id:'M2',label:'エターナル・Ωとエリーの置換',turn_owner:'自分',
+    board:[emrakul,'エリー＝ザ＝ダーティ','満点ゼミナール','インフェル星樹']
+      .map(card=>({zone:'バトルゾーン',card})),
+    event:{type:'pending_destruction',target:emrakul,target_owner:'自分',cause:'通常のカード効果',
+      other_replacements:false},
+    question:'どの置換を適用でき、移動後に何が誘発しますか？'},
+  {id:'M3',label:'マナを支払ってデーモン・ハンドを解決',turn_owner:'自分',
+    board:[...['ゴースト・タッチ','特攻汽車ジェニー','凶骨の邪将クエイクス','アーテル・ゴルギーニ',
+      'エリー＝ザ＝ダーティ',demonHand].map(card=>({zone:'マナゾーン',card,tapped:false})),
+      {zone:'手札',card:demonHand},{player:'相手',zone:'バトルゾーン',card:zainama}],
+    event:{type:'mana_payment',player:'自分',card:demonHand,target:zainama},
+    question:'選んだマナで支払った後、呪文と対象はどうなりますか？'},
+  {id:'M4',label:'バトルからGR召喚と追加誘発',turn_owner:'自分',
+    board:[{zone:'シールドゾーン',card:'燃え尽きぬ館 レッド・プロミネンス',faceUp:true},
+      {player:'相手',zone:'バトルゾーン',card:zainama}],
+    event:{type:'enter',player:'自分',card:skySword,method:'召喚',origin_zone:'マナゾーン',
+      mana_tapped:true,source_resolved:true,other_pending:false},
+    question:'登場で誘発した能力とバトル後の能力をどの順番で解決しますか？'}
+];
+const allPresets=[...presets,...basicPresets,...multiplePresets];
 const normalize=value=>value.normalize('NFKC').toLowerCase().replace(/[\s・]/gu,'').replace(/[ァ-ヶ]/gu,k=>String.fromCharCode(k.charCodeAt(0)-96));
 const index=catalog.map(card=>[card,normalize(card[0]),normalize(card[1])]);
 const byName=new Map();
@@ -579,9 +607,9 @@ function resolveZone(value){
 }
 function loadPreset(form){
   state=blank();state.turn=form.turn_owner||'不明';state.question=form.question||'';
-  for(const {player='自分',zone,card:label} of form.board||[]){
+  for(const {player='自分',zone,card:label,...flags} of form.board||[]){
     const card=byName.get(label);
-    (state.board[player][zone]??=[]).push(card?{id:++serial,card}:{id:++serial,kind:'クリーチャー',label});
+    (state.board[player][zone]??=[]).push(card?{id:++serial,card,...flags}:{id:++serial,kind:'クリーチャー',label});
   }
   const event=form.event;state.event={type:event.type};
   if(event.type==='basic'){
@@ -601,12 +629,22 @@ function loadPreset(form){
       state.event.method=event.cause.includes('置換効果')?'置換効果':'通常のカード効果';
       if(event.other_replacements===false){
         state.event.competing='no';
-        state.notes='他の置換効果はありません。';
+        if(!event.target_owner)state.notes='他の置換効果はありません。';
       }
+      if(event.target_owner)state.event.targetOwner=event.target_owner;
     }
+  }else if(event.type==='mana_payment'){
+    const own=entries().filter(row=>row.player===event.player);
+    const source=own.find(row=>row.zone==='手札'&&name(row.item)===event.card);
+    const target=entries().find(row=>row.player!==event.player&&row.zone==='バトルゾーン'&&name(row.item)===event.target);
+    Object.assign(state.event,{actor:event.player,method:'呪文を唱える',paymentCard:byName.get(event.card),
+      manaIds:own.filter(row=>row.zone==='マナゾーン').map(row=>String(row.item.id)),
+      executionRef:source?String(source.item.id):'',spellTargetRef:target?String(target.item.id):'',
+      spellTargetOwner:target?.player||'',standardPayment:'yes',executionConfirmed:'yes',spellConfirmed:'yes'});
   }else if(event.type==='enter'){
     Object.assign(state.event,{actor:event.player,enteredCard:byName.get(event.card),method:event.method,
-      mana:event.mana_tapped===false?'no':'',resolved:event.source_resolved?'yes':'',pending:event.other_pending===false?'no':''});
+      originZone:event.origin_zone,mana:event.mana_tapped===false?'no':event.mana_tapped===true?'yes':'',
+      resolved:event.source_resolved?'yes':'',pending:event.other_pending===false?'no':''});
   }else{
     Object.assign(state.event,{causeCard:byName.get(event.cause),revealed:String(event.revealed),
       one:byName.get(event.first_cast||event.selected?.[0]),two:byName.get(event.selected?.[1]),
@@ -664,7 +702,8 @@ $('download').onclick=()=>{
   const url=URL.createObjectURL(new Blob([$('json').textContent],{type:'application/json'}));
   const anchor=element('a');anchor.href=url;anchor.download='wisdom-situation.json';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
-options($('preset'),[['','空のフォーム'],...allPresets.map((form,i)=>[form.id,form.label?'基本裁定 – '+form.label:presetLabels[i]])],'');
+options($('preset'),[['','空のフォーム'],...allPresets.map((form,i)=>[form.id,
+  form.label?(form.id.startsWith('B')?'基本裁定 – ':'複数効果 – ')+form.label:presetLabels[i]])],'');
 $('load').onclick=()=>{
   const form=allPresets.find(entry=>entry.id===$('preset').value);
   if((state.notes||state.question||state.turn!=='不明'||state.step!=='不明'||entries().length||Object.keys(state.event).length>1||
@@ -677,5 +716,5 @@ renderAll();
 <script src="./api-config.js"></script>
 <script src="./wisdom_web_assets/pending-history.js?v=609ca168"></script>
 <script src="./wisdom_web_assets/judge-client.js?v=96889c09"></script>
-<script src="./wisdom_web_assets/judge-controls.js?v=9c0f3a80"></script>
+<script src="./wisdom_web_assets/judge-controls.js?v=40ff5155"></script>
 </html>

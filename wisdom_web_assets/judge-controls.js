@@ -113,7 +113,7 @@ function addBoardChange(data, snapshot, revision) {
       state.event.manaIds = [];
     } else if (change.kind === 'move') {
       for (const row of rows) {
-        move(row, change.owner, data.destination);
+        move(row, change.owner, data.destination, change.placement_reasons);
         if (data.destination === 'マナゾーン') row.item.tapped = change.manaTapped;
       }
     } else if (change.kind === 'tapReplacement') {
@@ -163,7 +163,9 @@ function addBoardChange(data, snapshot, revision) {
       }
       move(source, execution.player, '墓地');
     }
-    const departures = execution?.trackDeparture ? [{
+    const departures = change.trackDeparture ? rows.map(row=>({
+      id:String(row.item.id),sourcePlayer:row.player,owner:change.owner,destination:data.destination
+    })) : execution?.trackDeparture ? [{
       id:String(execution.target),sourcePlayer:execution.targetPlayer,
       owner:execution.owner,destination:execution.targetDestination
     }] : (execution?.departures || []);
