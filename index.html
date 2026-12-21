@@ -44,8 +44,24 @@ const presets=JSON.parse($('preset-data').textContent);
 const players=['自分','相手'];
 const zones=['バトルゾーン','手札','墓地','マナゾーン','シールドゾーン','山札','超次元ゾーン','超GRゾーン','その他'];
 const steps=['不明','ターン開始時','ドローステップ','マナチャージステップ','メインステップ','攻撃ステップ','ターン終了時'];
-const types={move:'ゾーン移動',pending_destruction:'破壊されようとしている',tap_replacement:'確定したタップ置換の記録',mana_arrival:'マナゾーンへの移動の記録',spell_departure:'呪文の解決による移動の記録',mana_payment:'召喚・呪文のマナ支払い',enter:'カードがバトルゾーンに出た',deck:'山札を公開・実行',other:'その他／未指定'};
+const types={move:'ゾーン移動',pending_destruction:'破壊されようとしている',tap_replacement:'確定したタップ置換の記録',mana_arrival:'マナゾーンへの移動の記録',spell_departure:'呪文の解決による移動の記録',mana_payment:'召喚・呪文のマナ支払い',enter:'カードがバトルゾーンに出た',deck:'山札を公開・実行',basic:'基本裁定',other:'その他／未指定'};
 const presetLabels=['ジャオウガ – 破壊時の誘発','クリムゾン・ハンマー – 破壊','クエイクス – 手札から墓地','エターナル・Ω – 通常の破壊','エターナル・Ω – 置換効果','誘発順 – 自分のターン','誘発順 – 相手のターン','輪廻虹災 – ドロー','輪廻虹災 – 実行順'];
+const basicQuestions={
+  departure:'確定した移動で「離れた時」と「破壊された時」のどちらが誘発しますか？',
+  summon:'「召喚によって出た時」の能力は誘発しますか？',
+  waiting:'誘発条件を満たした能力は、今すぐ解決できますか？',
+  discard:'「手札を指定枚数捨てる」という効果で、何枚捨てますか？',
+  draw:'「カードを指定枚数まで引く」という効果で、この枚数を選べますか？'
+};
+const basicPresets=[
+  ['B1','バトルゾーンから手札',{basicKind:'departure',origin:'指定なし|バトルゾーン',destination:'指定なし|手札'}],
+  ['B2','バトルゾーンからマナ',{basicKind:'departure',origin:'指定なし|バトルゾーン',destination:'指定なし|マナゾーン'}],
+  ['B3','召喚せずに出した',{basicKind:'summon',method:'召喚せずに出した'}],
+  ['B4','元の効果の処理中',{basicKind:'waiting',resolved:'no'}],
+  ['B5','手札1枚で2枚捨てる指示',{basicKind:'discard',effectCount:'2',handCount:'1'}],
+  ['B6','3枚までのドローで0枚を選ぶ',{basicKind:'draw',effectCount:'3',drawCount:'0'}]
+].map(([id,label,event])=>({id,label,event:{...event,type:'basic'}}));
+const allPresets=[...presets,...basicPresets];
 const normalize=value=>value.normalize('NFKC').toLowerCase().replace(/[\s・]/gu,'').replace(/[ァ-ヶ]/gu,k=>String.fromCharCode(k.charCodeAt(0)-96));
 const index=catalog.map(card=>[card,normalize(card[0]),normalize(card[1])]);
 const byName=new Map();
@@ -281,6 +297,7 @@ function eventCard(label,key){
   group.append(row);return group;
 }
 const zoneOptions=[['','不明'],...['自分','相手','持ち主','指定なし'].flatMap(owner=>zones.map(zone=>[owner+'|'+zone,owner==='指定なし'?zone:owner+'の'+zone]))];
+const basicZoneOptions=[['','不明'],...['バトルゾーン','手札','墓地','マナゾーン'].map(zone=>['指定なし|'+zone,zone])];
 function renderEvent(){
   const type=state.event.type, optional=[['','不明']];
   let fields=[];
@@ -389,6 +406,23 @@ function renderEvent(){
       eventCard('実行カード 1','one'),eventCard('実行カード 2','two'),
       eventSelect('カードを指定したあとの進み具合','phase',[...optional,'指定済み・実行前',
         ['1枚目を最初に実行した','実行カード 1 の処理中'],'解決後'])];
+  } else if(type==='basic'){
+    const kind=state.event.basicKind;
+    fields=[eventSelect('確認したいこと','basicKind',[
+      ['','未選択'],['departure','離れた時と破壊された時'],['summon','召喚によって出た時'],
+      ['waiting','元の効果と誘発した能力の解決'],['discard','必須の捨て札と手札不足'],['draw','「まで」引く枚数']
+    ],()=>{
+      for(const key of ['origin','destination','method','resolved','effectCount','handCount','drawCount'])delete state.event[key];
+      renderEvent();
+      refresh();
+    })];
+    if(kind==='departure')fields.push(eventSelect('確定した移動元','origin',basicZoneOptions),
+      eventSelect('確定した移動先','destination',basicZoneOptions));
+    if(kind==='summon')fields.push(eventSelect('出した方法','method',[...optional,'召喚',['召喚せずに出した','効果で出した（召喚扱いなし）']]));
+    if(kind==='waiting')fields.push(eventSelect('誘発時に処理していた元の効果','resolved',[...optional,['no','処理中'],['yes','完了']]));
+    if(kind==='discard')fields.push(eventText('指示された捨て札の枚数','effectCount','例：2'),
+      eventText('処理直前の手札総枚数','handCount','例：0'));
+    if(kind==='draw')fields.push(eventText('引ける上限枚数','effectCount','例：3'),eventText('選びたい枚数','drawCount','例：0'));
   } else fields=[eventText('起きた処理','causeNote')];
   $('event').replaceChildren(...fields);
   $('event-time').replaceChildren(eventSelect('出来事当時のターン','eventTurn',[['','現在と同じ'],...players,'不明']),
@@ -468,11 +502,22 @@ function eventData(){
   }else if(event.type==='deck'){
     Object.assign(base,{causeCard:catalogCard('causeCard'),revealed:/^[1-9]\d*$/.test(event.revealed||'')?Number(event.revealed):null,
       selected:[catalogCard('one'),catalogCard('two')].filter(Boolean),phase:own('phase')});
+  }else if(event.type==='basic'){
+    const count=key=>/^\d+$/.test(event[key]||'')&&Number.isSafeInteger(Number(event[key]))?Number(event[key]):null;
+    Object.assign(base,{kind:own('basicKind'),origin:parseLocation(event.origin),destination:parseLocation(event.destination),
+      method:own('method'),sourceResolved:yesNo('resolved'),count:count('effectCount'),handCount:count('handCount'),drawCount:count('drawCount')});
   }else base.description=own('causeNote');
   return base;
 }
 const officialLabel=card=>card?.name?'《'+card.name+'》':card?.label||'';
 function phrase(event){
+  if(event.type==='basic'){
+    if(event.kind==='departure')return [event.origin?.zone,event.destination?.zone].filter(Boolean).join(' → ');
+    if(event.kind==='summon')return event.method||'';
+    if(event.kind==='waiting')return event.sourceResolved===null?'':'元の効果は'+(event.sourceResolved?'完了済み':'処理中')+'です。';
+    if(event.kind==='discard')return [event.count===null?'':'指示：'+event.count+'枚',event.handCount===null?'':'手札：'+event.handCount+'枚'].filter(Boolean).join(' / ');
+    if(event.kind==='draw')return [event.count===null?'':'上限：'+event.count+'枚',event.drawCount===null?'':'選択：'+event.drawCount+'枚'].filter(Boolean).join(' / ');
+  }
   const cause=[officialLabel(event.causeOnBoard?.card),officialLabel(event.causeCard),event.causeDetail].filter(Boolean).join(' / ');
   const target=officialLabel(event.target?.card);
   if(event.type==='move')return [cause&&'処理の原因は'+cause+'です。',target&&'対象は'+target+'です。',
@@ -492,10 +537,14 @@ function refresh(){
   const event=eventData(),missing=[];
   missingInputKeys=[];
   const requireInput=(key,message)=>{missingInputKeys.push(key);missing.push(message);};
+  const guided=event.type==='basic';
+  const question=guided?(basicQuestions[event.kind]||''):state.question.trim();
+  $('question').readOnly=guided;
+  if(guided||$('question').value!==state.question)$('question').value=guided?question:state.question;
   const data={schemaVersion:1,boardTiming:'before_event',turn:{player:state.turn,step:state.step},
     board:players.map(player=>({player,zones:Object.entries(state.board[player]).map(([zone,items])=>({zone,cards:items.map(cardData)}))})),
-    event,description:state.notes.trim(),question:state.question.trim(),missingFields:missing};
-  if(!data.question&&event.type!=='tap_replacement')requireInput('question','聞きたいこと');
+    event,description:state.notes.trim(),question,missingFields:missing};
+  if(!data.question&&!guided&&event.type!=='tap_replacement')requireInput('question','聞きたいこと');
   const unknownNames=[...data.description.matchAll(/《([^》]+)》/gu)].map(match=>match[1]).filter(name=>!byName.has(name));
   for(const name of new Set(unknownNames))requireInput('notes','正式名称を確認：'+name);
   if(event.type==='move'){
@@ -529,13 +578,15 @@ function resolveZone(value){
   return owner?owner+'|'+value.slice(owner.length+1):'指定なし|'+value;
 }
 function loadPreset(form){
-  state=blank();state.turn=form.turn_owner||'不明';state.question=form.question;
+  state=blank();state.turn=form.turn_owner||'不明';state.question=form.question||'';
   for(const {player='自分',zone,card:label} of form.board||[]){
     const card=byName.get(label);
     (state.board[player][zone]??=[]).push(card?{id:++serial,card}:{id:++serial,kind:'クリーチャー',label});
   }
   const event=form.event;state.event={type:event.type};
-  if(event.type==='move'||event.type==='pending_destruction'){
+  if(event.type==='basic'){
+    state.event={...event};
+  }else if(event.type==='move'||event.type==='pending_destruction'){
     const cause=entries().find(row=>row.item.card&&event.cause.includes(row.item.card[0]));
     const mentioned=event.cause.match(/《([^》]+)》/)?.[1];
     if(cause)state.event.causeRef=String(cause.item.id);
@@ -613,9 +664,9 @@ $('download').onclick=()=>{
   const url=URL.createObjectURL(new Blob([$('json').textContent],{type:'application/json'}));
   const anchor=element('a');anchor.href=url;anchor.download='wisdom-situation.json';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
-options($('preset'),[['','空のフォーム'],...presets.map((form,i)=>[form.id,presetLabels[i]])],'');
+options($('preset'),[['','空のフォーム'],...allPresets.map((form,i)=>[form.id,form.label?'基本裁定 – '+form.label:presetLabels[i]])],'');
 $('load').onclick=()=>{
-  const form=presets.find(entry=>entry.id===$('preset').value);
+  const form=allPresets.find(entry=>entry.id===$('preset').value);
   if((state.notes||state.question||state.turn!=='不明'||state.step!=='不明'||entries().length||Object.keys(state.event).length>1||
     players.some(player=>Object.keys(state.board[player]).length))&&!confirm('現在の入力を置き換えますか？'))return;
   if(form)loadPreset(form);else{state=blank();renderAll();}
