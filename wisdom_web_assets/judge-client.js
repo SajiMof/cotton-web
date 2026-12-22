@@ -238,14 +238,15 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
         resolutionActions.append(btn('追加ブレイクの宣言と元の能力の解決完了を記録',
           () => recordGuided('shieldCompleted', [...completed, data.shield_finish])));
       }
-      if(state.attack?.stage==='declared'&&data.shield_choices?.length===0&&!data.shield_finish){
+      if(['declared','blocked'].includes(state.attack?.stage)&&data.shield_choices?.length===0&&!data.shield_finish){
         resolutionActions.append(btn('記録中の攻撃へ戻る',()=>{
           if(!turnChangeCurrent(formSnapshot,revision))return;
-          state.event={type:'basic',basicKind:'attack_window',eventTurn:state.attack.turn,eventStep:'攻撃ステップ',
-            attackCompleted:state.attack.completed||[]};
-          renderAll();
+          resumeAttack();
           requestRuling();
         }));
+      }
+      if(state.attack?.stage==='result'&&data.shield_choices?.length===0&&!data.shield_finish){
+        resolutionActions.append(btn('攻撃終了の処理へ',()=>enterAttackEnd(formSnapshot,revision)));
       }
       for (const item of data.draw_choices || []) {
         resolutionActions.append(btn(item.label,
@@ -363,6 +364,10 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
     if (data.untap_change || data.turn_draw_change || data.turn_trigger_choices || data.step_change) addTurnControls(data, formSnapshot, revision);
     if (data.game_result || data.shield_break_change) addAttackOutcomeControls(data, formSnapshot, revision);
     if (data.attack_change || data.attack_choices) addAttackProgress(data, formSnapshot, revision);
+    if(data.ninja_change)addNinjaProgress(data.ninja_change,formSnapshot,revision);
+    if(payload.event.breakStage==='done'&&state.attack?.stage==='result'){
+      resolutionActions.append(btn('攻撃終了の処理へ',()=>enterAttackEnd(formSnapshot,revision)));
+    }
     if (data.board_change || data.execution) addBoardChange(data, formSnapshot, revision);
     const zoneChanged = data.zone_log?.some(entry=>
       entry.drawn || entry.discarded_cards?.length || entry.recovered_cards?.length || entry.mana_cards?.length);
@@ -372,6 +377,9 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
     if (typeof resetRecordedEntries === 'function' && !data.pending_abilities?.length &&
         !data.resolution_progress && (zoneChanged || battleMovedCards || manualMovedCards)) {
       addPaymentContinuation(data, formSnapshot, revision, attackBattle);
+    }else if(attackBattle&&state.attack?.stage==='result'&&data.battle_log?.length&&
+             !data.pending_abilities?.length&&!data.resolution_progress){
+      resolutionActions.append(btn('攻撃終了の処理へ',()=>enterAttackEnd(formSnapshot,revision)));
     }
   } catch (error) {
     if (isCurrent()) {
