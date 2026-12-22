@@ -136,41 +136,88 @@ function addAttackOutcomeControls(data,snapshot,revision){
   }));
   const change=data.shield_break_change;
   if (!change) return;
-  const pending=change.stage==='pending';
-  resolutionActions.append(btn(pending?'ブレイクを確定して使用宣言へ':'手札に加えて宣言した能力を処理',()=>{
+  const stage=change.stage;
+  const labels={
+    pending:'ブレイクを確定して使用宣言へ',
+    replacement:'置換先への移動を盤面に反映',
+    hand:change.sabaki?'手札に加えてサバキZの宣言へ':'手札に加えて宣言した能力を処理',
+    sabaki:'サバキZの宣言を確定して解決へ'
+  };
+  resolutionActions.append(btn(labels[stage],()=>{
     if (!turnChangeCurrent(snapshot,revision))return;
     const rows=change.ids.map(findEntry);
-    if(rows.some(row=>!row||row.player!==change.player||row.zone!=='シールドゾーン'||
-      (row.item.shieldPending===true)===pending))return;
+    const graveRows=(change.graveIds||[]).map(findEntry);
+    if([...rows,...graveRows].some(row=>!row||row.player!==change.player||
+      row.zone!==(stage==='sabaki'?'手札':'シールドゾーン')||
+      (row.zone==='シールドゾーン'&&(row.item.shieldPending===true)!==(stage==='hand'))))return;
     const event=state.event;
-    if(pending){
-      for(const row of rows)row.item.shieldPending=true;
-      event.breakStage='pending';
-    } else {
-      const board=state.board[change.player];
-      const moved=new Set(rows.map(row=>row.item));
-      const ids=new Set(change.ids);
-      board['シールドゾーン']=board['シールドゾーン'].filter(item=>!moved.has(item));
-      for(const {item} of rows){
+    const board=state.board[change.player];
+    const moves=stage==='sabaki'?[[rows,'墓地']]:[[graveRows,'墓地'],[stage==='hand'?rows:[],'手札']];
+    if(moves.some(([batch])=>batch.length)){
+      const leavingShield=new Set();
+      for(const [batch,destination] of moves)for(const {zone,item} of batch){
+        const origin=board[zone];
+        origin.splice(origin.indexOf(item),1);
+        if(zone==='シールドゾーン')leavingShield.add(String(item.id));
         delete item.faceUp;
         delete item.shieldGroup;
         delete item.shieldPending;
         delete item.shieldFortified;
-        (board['手札']??=[]).push(item);
+        (board[destination]??=[]).push(item);
+        if(Object.hasOwn(state.initialHandCounts||{},change.player)){
+          if(zone==='手札')state.initialHandCounts[change.player]--;
+          if(destination==='手札')state.initialHandCounts[change.player]++;
+        }
       }
-      for(const {item} of entries())if(ids.has(String(item.exShieldId)))item.exShieldId='none';
-      if(Object.hasOwn(state.initialHandCounts||{},change.player))state.initialHandCounts[change.player]+=rows.length;
-      if(change.declarations.length){
-        const {event:before}=JSON.parse(snapshot);
-        state.event={type:'guided_multiple',basicKind:'shield_order',shieldOriginal:change.declarations,
-          declarationsConfirmed:'yes',eventTurn:before.turn,eventStep:before.step};
-      }else event.breakStage='done';
+      for(const {item} of entries())if(leavingShield.has(String(item.exShieldId)))item.exShieldId='none';
     }
+    let resolving=false;
+    if(stage==='pending'){
+      for(const row of rows)row.item.shieldPending=true;
+      event.breakStage='pending';
+      if(graveRows.length){
+        event.breakReplaced=true;
+        event.breakGroups=change.pendingGroups;
+      }
+    } else if(stage==='hand'&&change.sabaki){
+      event.breakStage='sabaki';
+      event.shieldArrivals=change.ids;
+      event.shieldOriginal=change.declarations;
+    } else if(change.declarations?.length){
+      const {event:before}=JSON.parse(snapshot);
+      state.event={type:'guided_multiple',basicKind:'shield_order',shieldOriginal:change.declarations,
+        declarationsConfirmed:'yes',eventTurn:before.turn,eventStep:before.step};
+      resolving=true;
+    } else event.breakStage='done';
     resolutionActions.replaceChildren();
     renderAll();
-    answer.textContent=pending?'使用宣言待ちにしました。宣言した能力を記録してください。':
-      'ブレイクしたカードを手札に反映しました。';
-    if(!pending&&change.declarations.length)requestRuling();
+    answer.textContent={
+      pending:'使用宣言待ちにしました。宣言した能力を記録してください。',
+      replacement:'置換先への移動を盤面に反映しました。',
+      hand:change.sabaki?'シールドを手札に加えました。サバキZの宣言を確認してください。':'ブレイクしたカードを手札に反映しました。',
+      sabaki:'サバキZの宣言と裁きの紋章の移動を記録しました。'
+    }[stage];
+    if(resolving)requestRuling();
+  }));
+}
+function addShieldSummon(choice,snapshot,revision){
+  const summon=choice.summon;
+  resolutionActions.append(btn('《'+summon.name+'》をコストなしで召喚して解決を記録',()=>{
+    if(!turnChangeCurrent(snapshot,revision))return;
+    const row=findEntry(summon.id);
+    if(!row||row.player!==summon.player||row.zone!=='手札'||name(row.item)!==summon.name)return;
+    if(!confirm('召喚を妨げる効果、出る際の置換、別途記録が必要な誘発がないことを確認してください。'))return;
+    const board=state.board[row.player];
+    board['手札'].splice(board['手札'].indexOf(row.item),1);
+    row.item.tapped=false;
+    (board['バトルゾーン']??=[]).push(row.item);
+    if(Object.hasOwn(state.initialHandCounts||{},row.player))state.initialHandCounts[row.player]--;
+    if(summon.entry){
+      (state.event.shieldOriginal??=[]).push({player:row.player,kind:'通常の誘発',cardName:summon.name,abilityLabel:summon.entry});
+    }
+    (state.event.shieldCompleted??=[]).push(choice.id);
+    renderAll();
+    requestRuling();
   }));
 }
 function addBoardChange(data, snapshot, revision) {

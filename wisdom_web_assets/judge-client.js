@@ -222,6 +222,7 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
       for (const item of data.shield_choices || []) {
         resolutionActions.append(btn(item.label + 'の解決を記録',
           () => recordGuided('shieldCompleted', [...completed, item.id])));
+        if(item.summon)addShieldSummon(item, formSnapshot, revision);
         if (item.canBreak) {
           resolutionActions.append(btn(item.label + 'の処理中に追加ブレイク',
             () => recordGuided('shieldBreaks', [...breaks, {at:completed.length,source:item.id,rows:[]}])));

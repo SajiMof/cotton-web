@@ -123,7 +123,11 @@ const basicPresets=[
   ['B32','多色カードの通常マナチャージ',{basicKind:'mana_charge',actor:'自分',handCount:'1',
     alreadyCharged:'no',chargeLimitModified:'no'}],
   ['B33','召喚酔いのクリーチャーのタップ能力',{basicKind:'tap_ability',tapMode:'activation',tapTimingAllowed:'yes',
-    candidateSide:'turn',combatTapped:'no',combatProhibited:'no',sinceTurnStart:'no',attackException:'none'}]
+    candidateSide:'turn',combatTapped:'no',combatProhibited:'no',sinceTurnStart:'no',attackException:'none'}],
+  ['B34','S・バックで火のシールドを捨てて宣言',{basicKind:'attack_result',reachesPlayer:'yes',breakCount:'1',breakGroups:['sample']}],
+  ['B35','同時に加わったサバキZと裁きの紋章',{basicKind:'attack_result',reachesPlayer:'yes',breakCount:'1',breakGroups:['sample']}],
+  ['B36','表向きのG城のブレイク',{basicKind:'attack_result',reachesPlayer:'yes',breakCount:'1',breakGroups:['sample']}],
+  ['B37','ボルメテウスとG城の置換が競合',{basicKind:'attack_result',reachesPlayer:'yes',breakCount:'1',breakGroups:['sample']}]
 ].map(([id,label,event])=>({id,label,event:{...event,type:'basic'}}));
 Object.assign(basicPresets.find(form=>form.id==='B21'),{
   shieldCountsConfirmed:{相手:true},
@@ -149,6 +153,16 @@ for(const [id,step,extra] of [
   ['B31','攻撃ステップ'],['B32','マナチャージステップ',{chargeCard:'凶忍連結 ヒドラサマル',
     board:[{zone:'手札',card:'凶忍連結 ヒドラサマル'}]}],['B33','メインステップ']
 ])Object.assign(basicPresets.find(form=>form.id===id),{turn_owner:'自分',step,...extra});
+for(const [id,shields,extras] of [
+  ['B34',['凶戦士ブレイズ・クロー'],[{player:'相手',zone:'手札',card:'ハクメイ童子'}]],
+  ['B35',['剣参ノ裁キ','煌メク聖戦 絶十'],[]],
+  ['B36',['燃え尽きぬ館 レッド・プロミネンス'],[]],
+  ['B37',['燃え尽きぬ館 レッド・プロミネンス'],[{zone:'バトルゾーン',card:'ボルメテウス・ホワイト・ドラゴン'}]]
+]){
+  Object.assign(basicPresets.find(form=>form.id===id),{turn_owner:'自分',step:'攻撃ステップ',
+    shieldCountsConfirmed:{相手:true},shieldBreaker:id==='B37'?'ボルメテウス・ホワイト・ドラゴン':null,
+    board:[...extras,...shields.map(card=>({player:'相手',zone:'シールドゾーン',card,shieldGroup:'sample',faceUp:id==='B36'||id==='B37'}))]});
+}
 const claiash='頂上電融 クライアッシュ“覇星” ’22', skySword='逆転の剣スカイソード';
 const emrakul='引き裂かれし永劫、エムラクール', zainama='DOKIDOKI・ザイナマ';
 const demonHand='デーモン・ハンド';
@@ -525,7 +539,7 @@ function eventCard(label,key){
 const zoneOptions=[['','不明'],...['自分','相手','持ち主','指定なし'].flatMap(owner=>zones.map(zone=>[owner+'|'+zone,owner==='指定なし'?zone:owner+'の'+zone]))];
 const basicZoneOptions=[['','不明'],...['バトルゾーン','手札','墓地','マナゾーン'].map(zone=>['指定なし|'+zone,zone])];
 const basicBreakers=['W・ブレイカー','T・ブレイカー','Q・ブレイカー','ワールド・ブレイカー'];
-function shieldEntries(label,key,kinds,rows=state.event[key]||[],onChange=null,allowedPlayers=players){
+function shieldEntries(label,key,kinds,rows=state.event[key]||[],onChange=null,allowedPlayers=players,sourceOptions){
   const group=element('fieldset');
   group.dataset.inputKey=key;
   group.append(element('legend',label));
@@ -544,29 +558,60 @@ function shieldEntries(label,key,kinds,rows=state.event[key]||[],onChange=null,a
       selectField('プレイヤー '+String(index+1),allowedPlayers,row.player,value=>edit('player',value)),
       selectField('能力の種類 '+String(index+1),kinds,row.kind,value=>edit('kind',value)),
       btn('能力 '+String(index+1)+' を削除',()=>update(rows.filter((_,i)=>i!==index))));
+    if(sourceOptions)group.append(selectField('宣言したカード '+(index+1),sourceOptions,row.sourceId||'',
+      value=>edit('sourceId',value)));
   });
   group.append(btn('能力を追加',()=>update([...rows,{player:allowedPlayers[0],kind:kinds[0]}])));
   return group;
 }
 const otherPlayer=turn=>players.find(player=>player!==turn&&players.includes(turn));
+function shieldCardOptions(items){
+  return [['','未選択'],...items.map(item=>[String(item.id),name(item)+'［個体 '+item.id+'］'])];
+}
+function shieldCostFields(key,label,hand,costs){
+  const rows=state.event[key]||[];
+  const group=element('fieldset');
+  group.dataset.inputKey=key;
+  group.append(element('legend',label));
+  const update=next=>{
+    delete state.event[key==='backPairs'?'declarationsConfirmed':'sabakiConfirmed'];
+    setEvent(key,next);
+    renderEvent();
+  };
+  rows.forEach((row,index)=>{
+    const edit=(field,value)=>update(rows.map((current,i)=>i===index?{...current,[field]:value}:current));
+    group.append(selectField(label+' '+(index+1)+' の実行カード',shieldCardOptions(hand),row.source,value=>edit('source',value)),
+      selectField(label+' '+(index+1)+' で捨てるカード',shieldCardOptions(costs),row.cost,value=>edit('cost',value)),
+      btn(label+' '+(index+1)+' を削除',()=>update(rows.filter((_,i)=>i!==index))));
+  });
+  group.append(btn(label+'を追加',()=>update([...rows,{source:'',cost:''}])));
+  return group;
+}
 function shieldBreakFields(optional){
   const event=state.event;
   const defender=otherPlayer(event.eventTurn||state.turn);
   if(!defender)return [];
+  const hand=(state.board[defender]['手札']||[]).filter(item=>item.card);
+  const pending=(state.board[defender]['シールドゾーン']||[]).filter(item=>item.shieldPending&&
+    event.breakGroups?.includes(shieldGroup(item)));
+  if(event.breakStage==='sabaki')return [
+    shieldCostFields('sabakiPairs','サバキZ',hand,hand.filter(item=>event.shieldArrivals?.includes(String(item.id)))),
+    eventSelect('サバキZの宣言','sabakiConfirmed',[...optional,['yes','宣言なしの場合も含めて完了']])];
   if(event.breakStage==='pending')return [
-    eventSelect('S・バック、サバキZ、移動の置換など、別途確認する処理','breakSpecial',
+    eventSelect('手札への移動や捨て札を変える、入力した能力以外の特殊処理','breakSpecial',
       [...optional,['no','なし'],['yes','あり']]),
     shieldEntries('このブレイクで宣言したシールド能力','shieldOriginal',shieldKinds.slice(0,2),event.shieldOriginal||[],
-      rows=>{delete event.declarationsConfirmed;setEvent('shieldOriginal',rows);},[defender]),
+      rows=>{delete event.declarationsConfirmed;setEvent('shieldOriginal',rows);},[defender],shieldCardOptions(pending)),
+    shieldCostFields('backPairs','S・バック',hand,pending.filter(item=>item.card)),
     eventSelect('このブレイクでのシールド能力の宣言','declarationsConfirmed',
       [...optional,['yes','宣言なしの場合も含めて完了']]),
-    btn('このブレイクを選び直す',()=>{
+    ...(!event.breakReplaced?[btn('このブレイクを選び直す',()=>{
       for(const item of state.board[defender]['シールドゾーン']||[]){
         if(event.breakGroups.includes(shieldGroup(item)))delete item.shieldPending;
       }
-      for(const key of ['breakStage','breakSpecial','shieldOriginal','declarationsConfirmed'])delete event[key];
+      for(const key of ['breakStage','breakSpecial','shieldOriginal','declarationsConfirmed','backPairs'])delete event[key];
       boardChanged();
-    })];
+    })]:[])];
   if(!state.shieldCountsConfirmed?.[defender])return [];
   const cards=(state.board[defender]['シールドゾーン']||[]).filter(item=>!item.shieldPending&&!fortified(item));
   const names=shieldLabels(cards);
@@ -584,7 +629,11 @@ function shieldBreakFields(optional){
     };
     group.append(field(label+'（'+cards.filter(item=>shieldGroup(item)===key).length+'枚）',input));
   }
-  return [group];
+  const attackers=(state.board[event.eventTurn||state.turn]?.['バトルゾーン']||[])
+    .filter(item=>item.card?.[2]?.includes('クリーチャー')&&!item.evolutionBaseOf);
+  return [group,eventSelect('移動を置換する可能性がある攻撃クリーチャー','shieldBreakerRef',shieldCardOptions(attackers)),
+    eventSelect('入力したカード以外のシールド移動の置換','otherShieldReplacement',
+      [['','通常の処理'],['yes','別途確認する置換あり']])];
 }
 function startTurnFields(optional){
   const event=state.event;
@@ -769,12 +818,14 @@ function renderEvent(){
         'battleMode','battleAttacker','battleDefender','battleAttackerPower','battleDefenderPower',
         'battleConfirmed','battleReplacements','untapConfirmed','untapExceptions','turnTriggers','openingDraw',
         'drawModified','effectDuration','expiryStage','stepReady','regularNextTurn','tapMode','tapTimingAllowed',
-        'chargeRef','breakGroups','breakStage','breakSpecial','shieldOriginal','declarationsConfirmed','gameEndModified'])delete state.event[key];
+        'chargeRef','breakGroups','breakStage','breakSpecial','shieldOriginal','declarationsConfirmed','gameEndModified',
+        'shieldBreakerRef','otherShieldReplacement','backPairs','sabakiPairs','sabakiConfirmed','shieldArrivals',
+        'breakReplaced'])delete state.event[key];
       resetTurnProgress();
       renderEvent();
       refresh();
     })];
-    if(state.event.breakStage==='pending')fields[0].querySelector('select').disabled=true;
+    if(['pending','sabaki'].includes(state.event.breakStage))fields[0].querySelector('select').disabled=true;
     if(kind==='departure')fields.push(eventSelect('確定した移動元','origin',basicZoneOptions),
       eventSelect('確定した移動先','destination',basicZoneOptions));
     if(kind==='summon')fields.push(eventSelect('出した方法','method',[...optional,'召喚',['召喚せずに出した','効果で出した（召喚扱いなし）']]));
@@ -893,7 +944,7 @@ function renderEvent(){
         eventSelect('召喚酔いの例外','attackException',
           [...optional,['none','なし'],['speed','スピードアタッカー'],['evolution','進化クリーチャー']]));
     }
-    if(kind==='attack_result'&&state.event.breakStage==='pending')fields.push(...shieldBreakFields(optional));
+    if(kind==='attack_result'&&['pending','sabaki'].includes(state.event.breakStage))fields.push(...shieldBreakFields(optional));
     if(kind==='attack_result'&&!state.event.breakStage){
       const departure=state.event.attackDeparture;
       fields.push(eventSelect('攻撃中にバトルゾーンを離れたクリーチャー','attackDeparture',[
@@ -1014,7 +1065,7 @@ function boardChanged(){
   if(state.event.untapExceptions)state.event.untapExceptions=state.event.untapExceptions.filter(id=>findEntry(id)?.item.tapped===true);
   if(state.event.manaIds)state.event.manaIds=state.event.manaIds.filter(id=>findEntry(id));
   for(const key of ['causeRef','targetRef','executionRef','discardCostRef','spellTargetRef','backShieldRef','doubleManaRef',
-    'battleAttacker','battleDefender','chargeRef']){
+    'battleAttacker','battleDefender','chargeRef','shieldBreakerRef']){
     if(state.event[key]&&!findEntry(state.event[key])){
       if(key==='targetRef'&&state.event.type==='move')state.event.origin='';
       state.event[key]='';
@@ -1119,6 +1170,9 @@ function eventData(){
       stepReady:yesNo('stepReady'),regularNextTurn:yesNo('regularNextTurn'),tapMode:own('tapMode'),tapTimingAllowed:yesNo('tapTimingAllowed'),
       breakGroups:event.breakGroups||[],breakStage:own('breakStage'),breakSpecial:yesNo('breakSpecial'),
       declarationsConfirmed:yesNo('declarationsConfirmed'),shieldOriginal:event.shieldOriginal||[],gameEndModified:yesNo('gameEndModified'),
+      shieldBreakerRef:own('shieldBreakerRef'),otherShieldReplacement:yesNo('otherShieldReplacement'),
+      backPairs:event.backPairs||[],sabakiPairs:event.sabakiPairs||[],sabakiConfirmed:yesNo('sabakiConfirmed'),
+      shieldArrivals:event.shieldArrivals||[],shieldSourceSelection:true,
       drawRecorded:event.drawRecorded===true,effectDuration:own('effectDuration'),expiryStage:own('expiryStage')});
   }else if(event.type==='guided_multiple'){
     Object.assign(base,{kind:own('basicKind'),sourceResolved:yesNo('resolved'),declarationsConfirmed:yesNo('declarationsConfirmed'),
@@ -1212,6 +1266,10 @@ function loadPreset(form){
   const event=form.event;state.event={type:event.type};
   if(event.type==='basic'||event.type==='guided_multiple'){
     state.event={...event};
+    if(form.shieldBreaker){
+      const row=entries().find(row=>row.player===state.turn&&row.zone==='バトルゾーン'&&name(row.item)===form.shieldBreaker);
+      if(row)state.event.shieldBreakerRef=String(row.item.id);
+    }
     if(form.chargeCard){
       const row=entries().find(row=>row.player===event.actor&&row.zone==='手札'&&name(row.item)===form.chargeCard);
       if(row)state.event.chargeRef=String(row.item.id);
@@ -1349,6 +1407,6 @@ renderAll();
 </script>
 <script src="./api-config.js"></script>
 <script src="./wisdom_web_assets/pending-history.js?v=aa58bc24"></script>
-<script src="./wisdom_web_assets/judge-client.js?v=f363b009"></script>
-<script src="./wisdom_web_assets/judge-controls.js?v=ece220ab"></script>
+<script src="./wisdom_web_assets/judge-client.js?v=ed3929a0"></script>
+<script src="./wisdom_web_assets/judge-controls.js?v=f6fb7592"></script>
 </html>
