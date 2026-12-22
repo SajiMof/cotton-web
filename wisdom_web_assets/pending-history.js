@@ -6,6 +6,7 @@ let battleActions = {};
 let grActions = {};
 let zoneActions = {};
 let manualActions = {};
+let normalBattleSnapshot = null;
 let recordingState = state;
 let entrySequence = 0;
 let historyRevision = 0;
@@ -49,7 +50,7 @@ function savePendingSession() {
   try {
     sessionStorage.setItem(sessionKey, JSON.stringify({
       state, serial, entrySequence, recordedEntries, resolvedAbilities,
-      battleActions, grActions, zoneActions, manualActions
+      battleActions, grActions, zoneActions, manualActions, normalBattleSnapshot
     }));
   } catch {
     $('pending-history-status').textContent = 'このタブに入力履歴を保存できませんでした。';
@@ -107,6 +108,7 @@ function resetRecordedEntries() {
   grActions = {};
   zoneActions = {};
   manualActions = {};
+  normalBattleSnapshot = null;
   entrySequence = 0;
   $('resolve-actions').replaceChildren();
   recordingState = state;
@@ -118,7 +120,8 @@ $('load').addEventListener('click', () => {
   if (recordingState !== state) resetRecordedEntries();
 });
 function recordedPayload(payload) {
-  if (payload.event.type !== 'enter' && !payload.event.manaArrival && !payload.event.spellDeparture) return payload;
+  if (payload.event.type !== 'enter' && !payload.event.manaArrival && !payload.event.spellDeparture &&
+      !isNormalAttackBattle(payload.event)) return payload;
   payload.priorEntries = recordedEntries;
   payload.resolvedAbilities = resolvedAbilities;
   payload.battleActions = battleActions;
@@ -181,6 +184,7 @@ try {
     grActions = saved.grActions;
     zoneActions = saved.zoneActions;
     manualActions = saved.manualActions;
+    normalBattleSnapshot = saved.normalBattleSnapshot ?? null;
     updateRecordedEntries();
     $('judge-answer').textContent = '入力と解決履歴を復元しました。「裁定を確認」で続きから再開できます。';
   }

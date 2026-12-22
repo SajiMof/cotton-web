@@ -86,6 +86,12 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
   const isCurrent = () => state === requestState && (revision === null || revision === historyRevision);
   const formSnapshot = $('json').textContent;
   let payload = JSON.parse(formSnapshot);
+  const attackBattle = isNormalAttackBattle(payload.event);
+  if (typeof normalBattleSnapshot !== 'undefined' && normalBattleSnapshot && normalBattleSnapshot !== formSnapshot) {
+    answer.textContent = 'バトル結果からの解決履歴があります。入力を戻すか、登場記録を消去してから裁定を確認してください。';
+    resolutionActions.replaceChildren();
+    return;
+  }
   if (typeof recordedPayload === 'function') payload = recordedPayload(payload);
   if (resolution) payload.resolveAbility = resolution;
   if (battleAction) payload.battleAction = battleAction;
@@ -154,24 +160,32 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
       return;
     }
     if (data.status === 'hold') {
-      if (payload.event.type === 'guided_multiple') resolutionActions.replaceChildren();
+      if (payload.event.type === 'guided_multiple' || attackBattle) resolutionActions.replaceChildren();
       answer.textContent = data.text + '\n' + data.issues.join('、') + pending;
-      if (data.battle_replacement && resolution && battleAction) {
+      if (data.battle_replacement && ((resolution && battleAction) || attackBattle)) {
         resolutionActions.replaceChildren();
         const selection = data.battle_replacement;
         for (const option of selection.choices) {
           resolutionActions.append(btn(option.label, () => {
-            if ($('json').textContent !== formSnapshot || historyRevision !== revision) {
+            if ($('json').textContent !== formSnapshot || (revision !== null && historyRevision !== revision)) {
               answer.textContent = 'フォームが変わりました。裁定を確認して置換候補を更新してください。';
               resolutionActions.replaceChildren();
               return;
             }
-            requestRuling(resolution, {...battleAction, replacementChoices: {
-              ...battleAction.replacementChoices, [selection.target]:option.id
-            }});
+            if (resolution && battleAction) {
+              requestRuling(resolution, {...battleAction, replacementChoices: {
+                ...battleAction.replacementChoices, [selection.target]:option.id
+              }});
+            } else {
+              setEvent('battleReplacements', {...state.event.battleReplacements,[selection.target]:option.id});
+              requestRuling();
+            }
           }));
         }
-        resolutionActions.append(btn('バトルの入力に戻る', () => requestRuling()));
+        resolutionActions.append(btn('バトルの入力に戻る', () => {
+          if (attackBattle && !resolution) setEvent('battleReplacements',{});
+          requestRuling();
+        }));
       }
       return;
     }
@@ -182,6 +196,9 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
       grActions = data.gr_actions || {};
       zoneActions = data.zone_actions || {};
       manualActions = data.manual_actions || {};
+      if (attackBattle && (resolvedAbilities.length || Object.keys(grActions).length || Object.keys(zoneActions).length)) {
+        normalBattleSnapshot = formSnapshot;
+      }
       renderInitialCounts();
       savePendingSession();
     }
@@ -331,7 +348,7 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
     const manualMovedCards = data.manual_log?.some(entry=>entry.moves.length);
     if (typeof resetRecordedEntries === 'function' && !data.pending_abilities?.length &&
         !data.resolution_progress && (zoneChanged || battleMovedCards || manualMovedCards)) {
-      addPaymentContinuation(data, formSnapshot, revision);
+      addPaymentContinuation(data, formSnapshot, revision, attackBattle);
     }
   } catch (error) {
     if (isCurrent()) {

@@ -101,7 +101,11 @@ const basicPresets=[
   ['B20','ブロック成立後にブロッカーが離れた',{basicKind:'attack_result',attackDeparture:'blocker'}],
   ['B21','カード2枚が重なるシールドの数',{basicKind:'shield_counts',actor:'相手'}],
   ['B22','このステップで2回目の通常のマナチャージ',{basicKind:'mana_charge',actor:'自分',
-    handCount:'2',alreadyCharged:'yes',chargeLimitModified:'no'}]
+    handCount:'2',alreadyCharged:'yes',chargeLimitModified:'no'}],
+  ['B23','クリーチャーを攻撃し、パワー差で破壊',{basicKind:'attack_result',reachesPlayer:'no',
+    battleMode:'target',battleAttackerPower:'2000',battleDefenderPower:'1000',battleConfirmed:'yes'}],
+  ['B24','同じパワーのクリーチャーにブロックされ、両方が破壊',{basicKind:'attack_result',reachesPlayer:'no',
+    battleMode:'blocker',battleAttackerPower:'2000',battleDefenderPower:'2000',battleConfirmed:'yes'}]
 ].map(([id,label,event])=>({id,label,event:{...event,type:'basic'}}));
 Object.assign(basicPresets.find(form=>form.id==='B21'),{
   shieldCountsConfirmed:{相手:true},
@@ -109,6 +113,11 @@ Object.assign(basicPresets.find(form=>form.id==='B21'),{
     {player:'相手',zone:'シールドゾーン',shieldGroup:'sample',faceUp:true}]
 });
 Object.assign(basicPresets.find(form=>form.id==='B22'),{turn_owner:'自分',step:'マナチャージステップ'});
+for(const [id,defender] of [['B23','青銅の鎧'],['B24','蒼天の守護者ラ・ウラ・ギガ']]){
+  Object.assign(basicPresets.find(form=>form.id===id),{turn_owner:'自分',step:'攻撃ステップ',
+    board:[{zone:'バトルゾーン',card:'アクア・ハルカス',tapped:true},
+      {player:'相手',zone:'バトルゾーン',card:defender,tapped:true}]});
+}
 const claiash='頂上電融 クライアッシュ“覇星” ’22', skySword='逆転の剣スカイソード';
 const emrakul='引き裂かれし永劫、エムラクール', zainama='DOKIDOKI・ザイナマ';
 const demonHand='デーモン・ハンド';
@@ -426,6 +435,10 @@ function renderBoard(){
   }));
 }
 function setEvent(key,value){
+  if(['reachesPlayer','battleMode','battleAttacker','battleDefender','battleAttackerPower',
+    'battleDefenderPower','battleConfirmed','attackDeparture','eventTurn','eventStep'].includes(key)&&state.event[key]!==value){
+    delete state.event.battleReplacements;
+  }
   if(state.event.type==='guided_multiple'&&['eventTurn','resolved','declarationsConfirmed'].includes(key)&&state.event[key]!==value){
     state.event.shieldCompleted=[];
     state.event.shieldBreaks=[];
@@ -613,7 +626,9 @@ function renderEvent(){
         'exLife','firstPossible','fallbackPossible','candidateSide','combatTapped','combatProhibited',
         'sinceTurnStart','attackException','combatTarget','canAttackUntapped','hasBlocker','blockerIsTarget',
         'reachesPlayer','shieldCount','breakCount','breakers','breakersConfirmed','selectedBreaker',
-        'costMode','availableCount','attackDeparture','attackDepartureTiming','actor','alreadyCharged','chargeLimitModified'])delete state.event[key];
+        'costMode','availableCount','attackDeparture','attackDepartureTiming','actor','alreadyCharged','chargeLimitModified',
+        'battleMode','battleAttacker','battleDefender','battleAttackerPower','battleDefenderPower',
+        'battleConfirmed','battleReplacements'])delete state.event[key];
       renderEvent();
       refresh();
     })];
@@ -693,11 +708,29 @@ function renderEvent(){
         [...optional,['before_selection','ブレイクするシールドの選択前'],
           ['after_selection','シールド選択後、ブレイク前の効果の解決中']]));
       if(!departure){
-        fields.push(eventSelect('ブレイク判定直前に攻撃が相手プレイヤーに届くか','reachesPlayer',
-          [...optional,['yes','相手プレイヤーに届く'],['no','ブロック・攻撃先の変更・攻撃終了で届かない']],renderEvent));
+        fields.push(eventSelect('攻撃が相手プレイヤーに届くか','reachesPlayer',
+          [...optional,['yes','相手プレイヤーに届く'],['no','クリーチャーを攻撃・ブロックされた・攻撃終了などで届かない']],renderEvent));
         if(state.event.reachesPlayer==='yes')fields.push(
           eventText('ダイレクトアタックステップに入った時点のシールドの個数','shieldCount','例：1（盤面で確認済みなら省略可）'),
           eventText('適用するブレイク枚数','breakCount','例：2 または すべて'));
+        if(state.event.reachesPlayer==='no'){
+          fields.push(eventSelect('相手プレイヤーに届かない場合の処理','battleMode',[
+            ['','ブレイクしないことだけを確認'],['target','攻撃先のクリーチャーとバトル'],
+            ['blocker','ブロックしたクリーチャーとバトル']
+          ],renderEvent));
+          if(state.event.battleMode){
+            const turn=state.event.eventTurn||state.turn;
+            const creatures=entries().filter(row=>row.zone==='バトルゾーン'&&row.item.card?.[2]==='クリーチャー'&&!row.item.evolutionBaseOf);
+            const candidates=own=>[...optional,...creatures.filter(row=>!players.includes(turn)||(row.player===turn)===own)
+              .map(row=>[String(row.item.id),row.player+'の《'+name(row.item)+'》［個体 '+row.item.id+'］'])];
+            fields.push(eventSelect('攻撃クリーチャー','battleAttacker',candidates(true)),
+              eventSelect(state.event.battleMode==='blocker'?'ブロッカー':'バトル直前の攻撃先','battleDefender',candidates(false)),
+              eventText('攻撃クリーチャーのパワー','battleAttackerPower','例：2000（修正後）'),
+              eventText('相手クリーチャーのパワー','battleDefenderPower','例：1000（修正後）'),
+              eventSelect('攻撃・ブロックおよびバトル前の効果を解決済みで、未対応の特殊処理がない','battleConfirmed',
+                [...optional,['yes','確認済み']]));
+          }
+        }
       }
     }
     if(kind==='breaker_selection'){
@@ -766,15 +799,18 @@ function renderEvent(){
     }
   } else fields=[eventText('起きた処理','causeNote')];
   $('event').replaceChildren(...fields);
-  $('event-time').replaceChildren(eventSelect('出来事当時のターン','eventTurn',[['','現在と同じ'],...players,'不明']),
+  $('event-time').replaceChildren(eventSelect('出来事当時のターン','eventTurn',[['','現在と同じ'],...players,'不明'],
+    ()=>{if(state.event.battleMode)renderEvent();}),
     eventSelect('出来事当時のステップ','eventStep',[['','現在と同じ'],...steps]));
   updateRequiredInputs();
 }
 function boardChanged(){
   delete state.event.replacementChoice;
   delete state.event.massReplacementChoices;
+  delete state.event.battleReplacements;
   if(state.event.manaIds)state.event.manaIds=state.event.manaIds.filter(id=>findEntry(id));
-  for(const key of ['causeRef','targetRef','executionRef','discardCostRef','spellTargetRef','backShieldRef','doubleManaRef']){
+  for(const key of ['causeRef','targetRef','executionRef','discardCostRef','spellTargetRef','backShieldRef','doubleManaRef',
+    'battleAttacker','battleDefender']){
     if(state.event[key]&&!findEntry(state.event[key])){
       if(key==='targetRef'&&state.event.type==='move')state.event.origin='';
       state.event[key]='';
@@ -805,6 +841,10 @@ function reference(id){
 function parseLocation(value){
   if(!value)return null;
   const [owner,zone]=value.split('|');return {owner:owner==='指定なし'?null:owner,zone};
+}
+function isNormalAttackBattle(event){
+  return event.type==='basic'&&event.kind==='attack_result'&&event.reachesPlayer===false&&
+    !event.attackDeparture&&['target','blocker'].includes(event.battleMode);
 }
 const locationText=loc=>loc?(loc.owner?loc.owner+'の':'')+loc.zone:'';
 function eventData(){
@@ -863,7 +903,10 @@ function eventData(){
       breakersConfirmed:yesNo('breakersConfirmed'),selectedBreaker:own('selectedBreaker'),
       costMode:own('costMode'),availableCount:count('availableCount'),attackDeparture:own('attackDeparture'),
       attackDepartureTiming:own('attackDepartureTiming'),player:own('actor'),
-      alreadyCharged:yesNo('alreadyCharged'),chargeLimitModified:yesNo('chargeLimitModified')});
+      alreadyCharged:yesNo('alreadyCharged'),chargeLimitModified:yesNo('chargeLimitModified'),
+      battleMode:own('battleMode'),battleAttacker:own('battleAttacker'),battleDefender:own('battleDefender'),
+      battleAttackerPower:count('battleAttackerPower'),battleDefenderPower:count('battleDefenderPower'),
+      battleConfirmed:yesNo('battleConfirmed'),battleReplacements:event.battleReplacements||{}});
   }else if(event.type==='guided_multiple'){
     Object.assign(base,{kind:own('basicKind'),sourceResolved:yesNo('resolved'),declarationsConfirmed:yesNo('declarationsConfirmed'),
       shieldOriginal:event.shieldOriginal||[],shieldNew:event.shieldNew||[],shieldCompleted:event.shieldCompleted||[],
@@ -956,6 +999,12 @@ function loadPreset(form){
   const event=form.event;state.event={type:event.type};
   if(event.type==='basic'||event.type==='guided_multiple'){
     state.event={...event};
+    if(event.battleMode){
+      for(const [key,player] of [['battleAttacker','自分'],['battleDefender','相手']]){
+        const row=entries().find(row=>row.player===player&&row.zone==='バトルゾーン');
+        if(row)state.event[key]=String(row.item.id);
+      }
+    }
     if(event.basicKind==='spell_self_move'){
       const source=entries().find(row=>row.player===event.actor&&row.zone==='墓地'&&name(row.item)===brainCharger);
       if(source)state.event.executionRef=String(source.item.id);
@@ -1006,6 +1055,10 @@ function renderAll(){
       state.turn=owner;
       delete state.event.replacementChoice;
       delete state.event.massReplacementChoices;
+      if(state.event.battleMode){
+        delete state.event.battleReplacements;
+        renderEvent();
+      }
       if(state.event.type==='guided_multiple'){
         state.event.shieldCompleted=[];
         state.event.shieldBreaks=[];
@@ -1064,7 +1117,7 @@ $('count').textContent='カードリスト '+byName.size.toLocaleString('ja-JP')
 renderAll();
 </script>
 <script src="./api-config.js"></script>
-<script src="./wisdom_web_assets/pending-history.js?v=86d5976e"></script>
-<script src="./wisdom_web_assets/judge-client.js?v=9663c001"></script>
-<script src="./wisdom_web_assets/judge-controls.js?v=d030224e"></script>
+<script src="./wisdom_web_assets/pending-history.js?v=aa58bc24"></script>
+<script src="./wisdom_web_assets/judge-client.js?v=ec8f1ad3"></script>
+<script src="./wisdom_web_assets/judge-controls.js?v=55ebf929"></script>
 </html>

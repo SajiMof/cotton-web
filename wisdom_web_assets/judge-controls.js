@@ -1,8 +1,8 @@
 'use strict';
 
-function addPaymentContinuation(data, snapshot, revision) {
+function addPaymentContinuation(data, snapshot, revision, attackBattle = false) {
   const button = document.createElement('button');
-  button.textContent = '解決結果を引き継いで支払いへ';
+  button.textContent = attackBattle ? 'バトル結果を盤面に反映' : '解決結果を引き継いで支払いへ';
   button.onclick = () => {
     if ($('json').textContent !== snapshot || historyRevision !== revision) {
       answer.textContent = 'フォームが変わりました。裁定を確認してから引き継いでください。';
@@ -37,11 +37,12 @@ function addPaymentContinuation(data, snapshot, revision) {
     }
     state.initialZoneCounts = data.zone_counts || {};
     state.initialHandCounts = {...data.hand_counts};
-    state.event = {type:'mana_payment',actor:state.turn==='不明'?null:state.turn};
-    state.question = '選択したマナで支払えますか？';
+    state.event = attackBattle ? {type:'other'} : {type:'mana_payment',actor:state.turn==='不明'?null:state.turn};
+    state.question = attackBattle ? '' : '選択したマナで支払えますか？';
     resetRecordedEntries();
     renderAll();
-    answer.textContent = '解決後の状態を引き継ぎました。次の支払いに使うカードを選んでください。';
+    answer.textContent = attackBattle ? 'バトルと誘発能力の解決結果を盤面に反映しました。' :
+      '解決後の状態を引き継ぎました。次の支払いに使うカードを選んでください。';
   };
   resolutionActions.append(button);
 }
