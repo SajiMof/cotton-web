@@ -29,6 +29,7 @@ function addPaymentContinuation(data, snapshot, revision, attackBattle = false) 
         if (row?.zone === 'シールドゾーン') delete state.shieldCountsConfirmed?.[row.player];
         if (card.zone === 'シールドゾーン') delete state.shieldCountsConfirmed?.[card.player];
         delete item.tapped;
+        delete item.gStrikeRestricted;
         (state.board[card.player][card.zone] ??= []).push(item);
       }
       if (card.zone !== 'バトルゾーン') delete item.exShieldId;
@@ -62,6 +63,10 @@ function addTurnControls(data, snapshot, revision) {
     if (!turnChangeCurrent(snapshot, revision)) return;
     const {turn,step} = data.step_change;
     if (state.turn !== turn || step === 'ターン開始時') delete state.chargedTurn;
+    if(step==='ターン開始時'){
+      delete state.attack;
+      for(const {item} of entries())delete item.gStrikeRestricted;
+    }
     const opening = step === 'ターン開始時' ? 'later' : state.event.openingDraw || state.openingDraw;
     state.openingDraw = opening;
     state.turn = turn;
@@ -82,6 +87,10 @@ function addTurnControls(data, snapshot, revision) {
     const rows = untap.ids.map(findEntry);
     if (rows.some(row=>!row || row.player!==untap.player || row.item.tapped!==true)) return;
     for (const row of rows) row.item.tapped = false;
+    if(untap.silent?.length){
+      state.event.turnTriggers=[...(state.event.turnTriggers||[]),...untap.silent.map(item=>({...item,silent:true}))];
+      delete state.event.turnTriggersConfirmed;
+    }
     state.event.untapApplied = true;
     resolutionActions.replaceChildren();
     renderBoard();
@@ -130,6 +139,49 @@ function finishGame(result) {
   if (typeof savePendingSession === 'function') savePendingSession();
   answer.textContent = result.winner+'が勝利し、'+result.loser+'が敗北しました。ゲームは終了しています。';
 }
+function addAttackProgress(data,snapshot,revision){
+  for(const choice of data.attack_choices||[]){
+    resolutionActions.append(btn(choice.label+' の処理を記録',()=>{
+      if(!turnChangeCurrent(snapshot,revision))return;
+      state.attack.completed=[...(state.event.attackCompleted||[]),choice.id];
+      setEvent('attackCompleted',state.attack.completed);
+      requestRuling();
+    }));
+  }
+  const change=data.attack_change;
+  if(!change)return;
+  const label={declared:'攻撃を確定して攻撃クリーチャーをタップ',block:'ブロックの指定へ進む',
+    result:change.blocker?'ブロックを確定してブロッカーをタップ':'ブロックせず攻撃の結果へ'}[change.stage];
+  resolutionActions.append(btn(label,()=>{
+    if(!turnChangeCurrent(snapshot,revision))return;
+    if(change.stage==='declared'){
+      const row=findEntry(change.attacker);
+      if(!row||row.zone!=='バトルゾーン'||row.item.tapped!==false)return;
+      row.item.tapped=true;
+      state.attack=change;
+      state.event={type:'basic',basicKind:'attack_window',eventTurn:change.turn,eventStep:'攻撃ステップ'};
+    }else if(change.stage==='block'){
+      state.attack={...state.attack,stage:'block'};
+      state.event={type:'basic',basicKind:'block',eventTurn:state.attack.turn,eventStep:'攻撃ステップ'};
+    }else{
+      if(change.blocker){
+        const row=findEntry(change.blocker);
+        if(!row||row.zone!=='バトルゾーン'||row.item.tapped!==false)return;
+        row.item.tapped=true;
+      }
+      state.attack={...state.attack,stage:'result',blocker:change.blocker};
+      const {attacker,target,turn}=state.attack;
+      const defender=change.blocker||target;
+      state.event={type:'basic',basicKind:'attack_result',eventTurn:turn,eventStep:'攻撃ステップ',
+        reachesPlayer:defender==='player'?'yes':'no',shieldBreakerRef:attacker,
+        ...(defender==='player'?{}:{battleMode:change.blocker?'blocker':'target',battleAttacker:attacker,battleDefender:defender})};
+    }
+    resolutionActions.replaceChildren();
+    renderAll();
+    requestRuling();
+  }));
+}
+
 function addAttackOutcomeControls(data,snapshot,revision){
   if (data.game_result) resolutionActions.append(btn('勝敗を確定してゲームを終了',()=>{
     if (turnChangeCurrent(snapshot,revision))finishGame(data.game_result);
@@ -147,11 +199,20 @@ function addAttackOutcomeControls(data,snapshot,revision){
     if (!turnChangeCurrent(snapshot,revision))return;
     const rows=change.ids.map(findEntry);
     const graveRows=(change.graveIds||[]).map(findEntry);
+    const saverRows=(change.saverMoves||[]).map(move=>({row:findEntry(move.id),owner:move.owner}));
+    if(saverRows.some(({row,owner})=>!row||row.player!==change.player||row.zone!=='バトルゾーン'||!state.board[owner]))return;
     if([...rows,...graveRows].some(row=>!row||row.player!==change.player||
       row.zone!==(stage==='sabaki'?'手札':'シールドゾーン')||
       (row.zone==='シールドゾーン'&&(row.item.shieldPending===true)!==(stage==='hand'))))return;
     const event=state.event;
     const board=state.board[change.player];
+    for(const {row,owner} of saverRows){
+      board['バトルゾーン'].splice(board['バトルゾーン'].indexOf(row.item),1);
+      delete row.item.tapped;
+      delete row.item.gStrikeRestricted;
+      delete row.item.exShieldId;
+      (state.board[owner]['墓地']??=[]).push(row.item);
+    }
     const moves=stage==='sabaki'?[[rows,'墓地']]:[[graveRows,'墓地'],[stage==='hand'?rows:[],'手札']];
     if(moves.some(([batch])=>batch.length)){
       const leavingShield=new Set();
@@ -175,7 +236,7 @@ function addAttackOutcomeControls(data,snapshot,revision){
     if(stage==='pending'){
       for(const row of rows)row.item.shieldPending=true;
       event.breakStage='pending';
-      if(graveRows.length){
+      if(graveRows.length||saverRows.length){
         event.breakReplaced=true;
         event.breakGroups=change.pendingGroups;
       }
@@ -199,6 +260,27 @@ function addAttackOutcomeControls(data,snapshot,revision){
     }[stage];
     if(resolving)requestRuling();
   }));
+}
+function addShieldExecutionControls(choice,snapshot,revision){
+  if(choice.spell)resolutionActions.append(btn('《デーモン・ハンド》のS・トリガーを実行',()=>{
+    if(!turnChangeCurrent(snapshot,revision))return;
+    state.event.shieldSpellId=choice.id;
+    state.event.shieldSpellPlayer=choice.player;
+    renderEvent();refresh();
+    resolutionActions.replaceChildren();
+    answer.textContent='破壊する対象と、実行条件を指定してください。';
+  }));
+  for(const id of choice.strike||[]){
+    const row=findEntry(id);
+    if(!row)continue;
+    resolutionActions.append(btn('G・ストライクで《'+name(row.item)+'》を選ぶ［個体 '+id+'］',()=>{
+      if(!turnChangeCurrent(snapshot,revision))return;
+      row.item.gStrikeRestricted=true;
+      (state.event.shieldCompleted??=[]).push(choice.id);
+      renderAll();
+      requestRuling();
+    }));
+  }
 }
 function addShieldSummon(choice,snapshot,revision){
   const summon=choice.summon;
@@ -228,6 +310,7 @@ function addBoardChange(data, snapshot, revision) {
     : change.charge ? '通常のマナチャージを盤面に反映'
     : change.kind === 'tap' ? '選んだマナをタップ'
     : change.kind === 'tapReplacement' ? 'タップ置換の結果を反映' : '判定された移動を反映';
+  if(data.shield_cast)button.textContent='S・トリガーの呪文を解決して盤面に反映';
   button.onclick = () => {
     if ($('json').textContent !== snapshot || (revision !== null && historyRevision !== revision)) {
       answer.textContent = 'フォームが変わりました。反映する前に裁定を確認してください。';
@@ -274,6 +357,7 @@ function addBoardChange(data, snapshot, revision) {
       const origin = state.board[row.player][row.zone];
       origin.splice(origin.indexOf(row.item), 1);
       delete row.item.tapped;
+      delete row.item.gStrikeRestricted;
       delete row.item.faceUp;
       delete row.item.shieldGroup;
       delete row.item.shieldPending;
@@ -331,6 +415,14 @@ function addBoardChange(data, snapshot, revision) {
       }
       if (target && execution.targetDestination === 'マナゾーン') target.item.tapped = execution.targetTapped;
       move(source, execution.player, '墓地');
+      if(data.shield_cast){
+        (state.event.shieldCompleted??=[]).push(data.shield_cast.id);
+        (state.event.shieldOriginal??=[]).push(...data.shield_cast.triggers);
+        for(const key of ['shieldSpellId','shieldSpellTarget','shieldSpellConfirmed','shieldSpellPlayer','replacementChoice'])delete state.event[key];
+        renderAll();
+        requestRuling();
+        return;
+      }
     }
     if (execution?.kind === 'massSpell') {
       for (const item of mass) {

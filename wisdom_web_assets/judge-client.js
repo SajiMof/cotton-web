@@ -140,6 +140,11 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
     }
     if (data.status === 'clarify') {
       resolutionActions.replaceChildren();
+      if(data.shield_saver_options&&$('json').textContent===formSnapshot){
+        state.event.shieldSaverOptions=data.shield_saver_options;
+        renderEvent();
+        refresh();
+      }
       answer.textContent = '追加入力してください：' + data.missing.join('、') + pending;
       if ($('json').textContent === formSnapshot) {
         showRequiredInputs(data.missing_fields || [])?.scrollIntoView({block:'nearest'});
@@ -223,6 +228,7 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
         resolutionActions.append(btn(item.label + 'の解決を記録',
           () => recordGuided('shieldCompleted', [...completed, item.id])));
         if(item.summon)addShieldSummon(item, formSnapshot, revision);
+        if(item.spell||item.strike)addShieldExecutionControls(item, formSnapshot, revision);
         if (item.canBreak) {
           resolutionActions.append(btn(item.label + 'の処理中に追加ブレイク',
             () => recordGuided('shieldBreaks', [...breaks, {at:completed.length,source:item.id,rows:[]}])));
@@ -231,6 +237,15 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
       if (data.shield_finish) {
         resolutionActions.append(btn('追加ブレイクの宣言と元の能力の解決完了を記録',
           () => recordGuided('shieldCompleted', [...completed, data.shield_finish])));
+      }
+      if(state.attack?.stage==='declared'&&data.shield_choices?.length===0&&!data.shield_finish){
+        resolutionActions.append(btn('記録中の攻撃へ戻る',()=>{
+          if(!turnChangeCurrent(formSnapshot,revision))return;
+          state.event={type:'basic',basicKind:'attack_window',eventTurn:state.attack.turn,eventStep:'攻撃ステップ',
+            attackCompleted:state.attack.completed||[]};
+          renderAll();
+          requestRuling();
+        }));
       }
       for (const item of data.draw_choices || []) {
         resolutionActions.append(btn(item.label,
@@ -347,6 +362,7 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
     appendCitations(data.citations ?? legacyCitations(data));
     if (data.untap_change || data.turn_draw_change || data.turn_trigger_choices || data.step_change) addTurnControls(data, formSnapshot, revision);
     if (data.game_result || data.shield_break_change) addAttackOutcomeControls(data, formSnapshot, revision);
+    if (data.attack_change || data.attack_choices) addAttackProgress(data, formSnapshot, revision);
     if (data.board_change || data.execution) addBoardChange(data, formSnapshot, revision);
     const zoneChanged = data.zone_log?.some(entry=>
       entry.drawn || entry.discarded_cards?.length || entry.recovered_cards?.length || entry.mana_cards?.length);
