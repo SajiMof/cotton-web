@@ -61,7 +61,7 @@ const basicQuestions={
   attack_declaration:'通常の攻撃クリーチャー指定時に、バトルゾーンにいるこのクリーチャーで攻撃を宣言できますか？',
   attack_target:'攻撃できるクリーチャーで、通常の攻撃の攻撃先として指定できますか？',
   block:'ブロッククリーチャー指定時に、このクリーチャーでブロックできますか？',
-  attack_result:'この攻撃はシールドのブレイクとダイレクトアタックのどちらになりますか？',
+  attack_result:'この攻撃は続きますか？ シールドのブレイクやダイレクトアタックに進みますか？',
   breaker_selection:'今回指定したブレイカー能力を使えますか？',
   cost_shortage:'必要な枚数に足りない場合、この処理を行えますか？',
   shield_order:'宣言したシールド能力と通常の誘発を、どの順番で解決しますか？',
@@ -93,7 +93,10 @@ const basicPresets=[
   ['B17','W・ブレイカーとT・ブレイカーから選択',{basicKind:'breaker_selection',
     breakers:['W・ブレイカー','T・ブレイカー'],selectedBreaker:'W・ブレイカー',breakersConfirmed:'yes'}],
   ['B18','必要2枚に対して使えるカードが1枚',{basicKind:'cost_shortage',costMode:'alternative',
-    effectCount:'2',availableCount:'1'}]
+    effectCount:'2',availableCount:'1'}],
+  ['B19','シールド選択前に攻撃クリーチャーが離れた',{basicKind:'attack_result',
+    attackDeparture:'attacker',attackDepartureTiming:'before_selection'}],
+  ['B20','ブロック成立後にブロッカーが離れた',{basicKind:'attack_result',attackDeparture:'blocker'}]
 ].map(([id,label,event])=>({id,label,event:{...event,type:'basic'}}));
 const claiash='頂上電融 クライアッシュ“覇星” ’22', skySword='逆転の剣スカイソード';
 const emrakul='引き裂かれし永劫、エムラクール', zainama='DOKIDOKI・ザイナマ';
@@ -112,7 +115,7 @@ const multiplePresets=[
     event:{type:'pending_destruction',target:emrakul,target_owner:'自分',cause:'通常のカード効果',
       other_replacements:false},
     question:'どの置換を適用でき、移動後に何が誘発しますか？'},
-  {id:'M3',label:'マナを支払ってデーモン・ハンドを解決',turn_owner:'自分',
+  {id:'M3',label:'マナを支払ってデーモン・ハンドを解決',turn_owner:'自分',step:'メインステップ',
     board:[...['ゴースト・タッチ','特攻汽車ジェニー','凶骨の邪将クエイクス','アーテル・ゴルギーニ',
       'エリー＝ザ＝ダーティ',demonHand].map(card=>({zone:'マナゾーン',card,tapped:false})),
       {zone:'手札',card:demonHand},{player:'相手',zone:'バトルゾーン',card:zainama}],
@@ -526,7 +529,7 @@ function renderEvent(){
       ['select_protected','選ばれない能力と全体破壊'],['power_zero','パワー0以下とEXライフ'],
       ['replacement_unavailable','実行できない置換先'],['attack_declaration','攻撃宣言'],
       ['attack_target','攻撃先の指定'],['block','ブロックの可否'],
-      ['attack_result','ブレイクとダイレクトアタック'],['breaker_selection','複数のブレイカー能力から選択'],
+      ['attack_result','攻撃の終了・ブレイク・ダイレクトアタック'],['breaker_selection','複数のブレイカー能力から選択'],
       ['cost_shortage','代替コストと解決中の枚数不足']
     ],()=>{
       for(const key of ['origin','destination','method','resolved','effectCount','handCount','drawCount',
@@ -534,7 +537,7 @@ function renderEvent(){
         'exLife','firstPossible','fallbackPossible','candidateSide','combatTapped','combatProhibited',
         'sinceTurnStart','attackException','combatTarget','canAttackUntapped','hasBlocker','blockerIsTarget',
         'reachesPlayer','shieldCount','breakCount','breakers','breakersConfirmed','selectedBreaker',
-        'costMode','availableCount'])delete state.event[key];
+        'costMode','availableCount','attackDeparture','attackDepartureTiming'])delete state.event[key];
       renderEvent();
       refresh();
     })];
@@ -592,11 +595,25 @@ function renderEvent(){
       eventSelect('ブロック候補が現在の攻撃先か','blockerIsTarget',
         [...optional,['no','攻撃先ではない'],['yes','攻撃先のクリーチャー自身']]));
     if(kind==='attack_result'){
-      fields.push(eventSelect('ブレイク判定直前に攻撃が相手プレイヤーに届くか','reachesPlayer',
-        [...optional,['yes','相手プレイヤーに届く'],['no','ブロック・攻撃先の変更・攻撃終了で届かない']],renderEvent));
-      if(state.event.reachesPlayer==='yes')fields.push(
-        eventText('ダイレクトアタックステップに入った時点の相手のシールド枚数','shieldCount','例：1'),
-        eventText('適用するブレイク枚数','breakCount','例：2 または すべて'));
+      const departure=state.event.attackDeparture;
+      fields.push(eventSelect('攻撃中にバトルゾーンを離れたクリーチャー','attackDeparture',[
+        ['','離脱なし・またはすでに判定済み'],['attacker','攻撃クリーチャー'],
+        ['original_target','攻撃先として指定したクリーチャー'],['blocker','ブロック成立後のブロッカー']
+      ],()=>{
+        delete state.event.attackDepartureTiming;
+        renderEvent();
+        refresh();
+      }));
+      if(departure==='attacker')fields.push(eventSelect('攻撃クリーチャーが離れた時点','attackDepartureTiming',
+        [...optional,['before_selection','ブレイクするシールドの選択前'],
+          ['after_selection','シールド選択後、ブレイク前の効果の解決中']]));
+      if(!departure){
+        fields.push(eventSelect('ブレイク判定直前に攻撃が相手プレイヤーに届くか','reachesPlayer',
+          [...optional,['yes','相手プレイヤーに届く'],['no','ブロック・攻撃先の変更・攻撃終了で届かない']],renderEvent));
+        if(state.event.reachesPlayer==='yes')fields.push(
+          eventText('ダイレクトアタックステップに入った時点の相手のシールド枚数','shieldCount','例：1'),
+          eventText('適用するブレイク枚数','breakCount','例：2 または すべて'));
+      }
     }
     if(kind==='breaker_selection'){
       const powers=element('fieldset');
@@ -756,7 +773,8 @@ function eventData(){
       reachesPlayer:yesNo('reachesPlayer'),shieldCount:count('shieldCount'),
       breakCount:own('breakCount')?.trim()==='すべて'?'all':count('breakCount'),breakers:event.breakers||[],
       breakersConfirmed:yesNo('breakersConfirmed'),selectedBreaker:own('selectedBreaker'),
-      costMode:own('costMode'),availableCount:count('availableCount')});
+      costMode:own('costMode'),availableCount:count('availableCount'),attackDeparture:own('attackDeparture'),
+      attackDepartureTiming:own('attackDepartureTiming')});
   }else if(event.type==='guided_multiple'){
     Object.assign(base,{kind:own('basicKind'),sourceResolved:yesNo('resolved'),declarationsConfirmed:yesNo('declarationsConfirmed'),
       shieldOriginal:event.shieldOriginal||[],shieldNew:event.shieldNew||[],shieldCompleted:event.shieldCompleted||[],
@@ -836,6 +854,7 @@ function resolveZone(value){
 }
 function loadPreset(form){
   state=blank();state.turn=form.turn_owner||'不明';state.question=form.question||'';
+  if(form.step)state.step=form.step;
   if(form.initialZoneCounts)state.initialZoneCounts=structuredClone(form.initialZoneCounts);
   if(form.initialDeckLossPrevention)state.initialDeckLossPrevention={...form.initialDeckLossPrevention};
   for(const {player='自分',zone,card:label,...flags} of form.board||[]){
