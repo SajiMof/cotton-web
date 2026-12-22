@@ -58,6 +58,24 @@ function turnChangeCurrent(snapshot, revision){
   return false;
 }
 function addTurnControls(data, snapshot, revision) {
+  if (data.step_change) resolutionActions.append(btn(data.step_change.step+'へ進む', () => {
+    if (!turnChangeCurrent(snapshot, revision)) return;
+    const {turn,step} = data.step_change;
+    if (state.turn !== turn || step === 'ターン開始時') delete state.chargedTurn;
+    const opening = step === 'ターン開始時' ? 'later' : state.event.openingDraw || state.openingDraw;
+    state.openingDraw = opening;
+    state.turn = turn;
+    state.step = step;
+    const next = {
+      ターン開始時:{basicKind:'turn_start'},
+      ドローステップ:{basicKind:'turn_draw',openingDraw:'later'},
+      マナチャージステップ:{basicKind:'mana_charge',actor:turn,alreadyCharged:'no'}
+    };
+    state.event = {type:'basic',...(next[step] || {basicKind:'step_transition'})};
+    resolutionActions.replaceChildren();
+    renderAll();
+    answer.textContent = turn+'の'+step+'に進みました。';
+  }));
   const untap = data.untap_change;
   if (untap) resolutionActions.append(btn(untap.ids.length ? '同時にアンタップして開始時の能力へ' : '開始時の能力へ', () => {
     if (!turnChangeCurrent(snapshot, revision)) return;
@@ -86,8 +104,8 @@ function addTurnControls(data, snapshot, revision) {
       renderEvent();
       refresh();
       if (typeof renderInitialCounts === 'function') renderInitialCounts();
-      answer.textContent = draw.gameOver ? '最後の1枚を引き、山札が0枚になったため敗北しました。' :
-        'ドローを盤面に反映しました。';
+      if (draw.gameOver) finishGame({loser:draw.player,winner:otherPlayer(draw.player)});
+      else answer.textContent = 'ドローを盤面に反映しました。';
     };
     const deck = state.board[draw.player]['山札'] || [];
     for (const [index,item] of deck.entries()) resolutionActions.append(btn('山札の一番上として引く：'+name(item),
@@ -106,11 +124,61 @@ function addTurnControls(data, snapshot, revision) {
     }));
   }
 }
+function finishGame(result) {
+  state.gameResult = result;
+  resolutionActions.replaceChildren();
+  if (typeof savePendingSession === 'function') savePendingSession();
+  answer.textContent = result.winner+'が勝利し、'+result.loser+'が敗北しました。ゲームは終了しています。';
+}
+function addAttackOutcomeControls(data,snapshot,revision){
+  if (data.game_result) resolutionActions.append(btn('勝敗を確定してゲームを終了',()=>{
+    if (turnChangeCurrent(snapshot,revision))finishGame(data.game_result);
+  }));
+  const change=data.shield_break_change;
+  if (!change) return;
+  const pending=change.stage==='pending';
+  resolutionActions.append(btn(pending?'ブレイクを確定して使用宣言へ':'手札に加えて宣言した能力を処理',()=>{
+    if (!turnChangeCurrent(snapshot,revision))return;
+    const rows=change.ids.map(findEntry);
+    if(rows.some(row=>!row||row.player!==change.player||row.zone!=='シールドゾーン'||
+      (row.item.shieldPending===true)===pending))return;
+    const event=state.event;
+    if(pending){
+      for(const row of rows)row.item.shieldPending=true;
+      event.breakStage='pending';
+    } else {
+      const board=state.board[change.player];
+      const moved=new Set(rows.map(row=>row.item));
+      const ids=new Set(change.ids);
+      board['シールドゾーン']=board['シールドゾーン'].filter(item=>!moved.has(item));
+      for(const {item} of rows){
+        delete item.faceUp;
+        delete item.shieldGroup;
+        delete item.shieldPending;
+        delete item.shieldFortified;
+        (board['手札']??=[]).push(item);
+      }
+      for(const {item} of entries())if(ids.has(String(item.exShieldId)))item.exShieldId='none';
+      if(Object.hasOwn(state.initialHandCounts||{},change.player))state.initialHandCounts[change.player]+=rows.length;
+      if(change.declarations.length){
+        const {event:before}=JSON.parse(snapshot);
+        state.event={type:'guided_multiple',basicKind:'shield_order',shieldOriginal:change.declarations,
+          declarationsConfirmed:'yes',eventTurn:before.turn,eventStep:before.step};
+      }else event.breakStage='done';
+    }
+    resolutionActions.replaceChildren();
+    renderAll();
+    answer.textContent=pending?'使用宣言待ちにしました。宣言した能力を記録してください。':
+      'ブレイクしたカードを手札に反映しました。';
+    if(!pending&&change.declarations.length)requestRuling();
+  }));
+}
 function addBoardChange(data, snapshot, revision) {
   const execution = data.execution;
   const change = data.board_change || {kind:'tap', ids:[]};
   const button = document.createElement('button');
   button.textContent = execution ? (execution.kind === 'summon' ? '支払いを確定して召喚' : '支払いを確定して呪文を解決')
+    : change.charge ? '通常のマナチャージを盤面に反映'
     : change.kind === 'tap' ? '選んだマナをタップ'
     : change.kind === 'tapReplacement' ? 'タップ置換の結果を反映' : '判定された移動を反映';
   button.onclick = () => {
@@ -178,9 +246,16 @@ function addBoardChange(data, snapshot, revision) {
       for (const row of rows) row.item.tapped = true;
       state.event.manaIds = [];
     } else if (change.kind === 'move') {
+      if (change.charge && change.handCount!=null) (state.initialHandCounts??={})[change.player]=change.handCount;
       for (const row of rows) {
         move(row, change.owner, data.destination, change.placement_reasons);
         if (data.destination === 'マナゾーン') row.item.tapped = change.manaTapped;
+      }
+      if (change.charge){
+        state.chargedTurn=change.player;
+        state.event.alreadyCharged='yes';
+        delete state.event.chargeRef;
+        if(change.handCount!=null)state.event.handCount=String(change.handCount-1);
       }
     } else if (change.kind === 'tapReplacement') {
       for (const row of rows) {

@@ -71,6 +71,10 @@ async function waitForRuling(jobId, isCurrent) {
 
 async function requestRuling(resolution, battleAction, grSummon, zoneAction, manualAction, discardDraft) {
   if (submit.disabled || !askUrl) return;
+  if (state.gameResult) {
+    finishGame(state.gameResult);
+    return;
+  }
   if (typeof handCountConflicts === 'function' && handCountConflicts().length) {
     $('hand-count-checks').scrollIntoView({block:'nearest'});
     answer.textContent = '先に盤面の手札総枚数を確認してください。';
@@ -340,7 +344,8 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
       .replace(/https?:\/\/[A-Za-z0-9._~:/?#@!$&%+,;=*-]+/gi, '').trim();
     answer.textContent = body + pending + battles + grLog + zoneLog + manaLog + handCounts + otherCounts + manualLog;
     appendCitations(data.citations ?? legacyCitations(data));
-    if (data.untap_change || data.turn_draw_change || data.turn_trigger_choices) addTurnControls(data, formSnapshot, revision);
+    if (data.untap_change || data.turn_draw_change || data.turn_trigger_choices || data.step_change) addTurnControls(data, formSnapshot, revision);
+    if (data.game_result || data.shield_break_change) addAttackOutcomeControls(data, formSnapshot, revision);
     if (data.board_change || data.execution) addBoardChange(data, formSnapshot, revision);
     const zoneChanged = data.zone_log?.some(entry=>
       entry.drawn || entry.discarded_cards?.length || entry.recovered_cards?.length || entry.mana_cards?.length);
