@@ -64,6 +64,8 @@ const basicQuestions={
   attack_result:'この攻撃は続きますか？ シールドのブレイクやダイレクトアタックに進みますか？',
   breaker_selection:'今回指定したブレイカー能力を使えますか？',
   cost_shortage:'必要な枚数に足りない場合、この処理を行えますか？',
+  shield_counts:'現在のシールドの個数、カードの枚数、表裏の内訳は？',
+  mana_charge:'この状況で、通常のマナチャージはできますか？',
   shield_order:'宣言したシールド能力と通常の誘発を、どの順番で解決しますか？',
   shield_nested:'追加ブレイクで宣言した能力は、いつ解決しますか？',
   spell_self_move:'スペルサイクリカで唱えたブレイン・チャージャーは、解決後どこに置きますか？',
@@ -96,8 +98,17 @@ const basicPresets=[
     effectCount:'2',availableCount:'1'}],
   ['B19','シールド選択前に攻撃クリーチャーが離れた',{basicKind:'attack_result',
     attackDeparture:'attacker',attackDepartureTiming:'before_selection'}],
-  ['B20','ブロック成立後にブロッカーが離れた',{basicKind:'attack_result',attackDeparture:'blocker'}]
+  ['B20','ブロック成立後にブロッカーが離れた',{basicKind:'attack_result',attackDeparture:'blocker'}],
+  ['B21','カード2枚が重なるシールドの数',{basicKind:'shield_counts',actor:'相手'}],
+  ['B22','このステップで2回目の通常のマナチャージ',{basicKind:'mana_charge',actor:'自分',
+    handCount:'2',alreadyCharged:'yes',chargeLimitModified:'no'}]
 ].map(([id,label,event])=>({id,label,event:{...event,type:'basic'}}));
+Object.assign(basicPresets.find(form=>form.id==='B21'),{
+  shieldCountsConfirmed:{相手:true},
+  board:[{player:'相手',zone:'シールドゾーン',shieldGroup:'sample',faceUp:false},
+    {player:'相手',zone:'シールドゾーン',shieldGroup:'sample',faceUp:true}]
+});
+Object.assign(basicPresets.find(form=>form.id==='B22'),{turn_owner:'自分',step:'マナチャージステップ'});
 const claiash='頂上電融 クライアッシュ“覇星” ’22', skySword='逆転の剣スカイソード';
 const emrakul='引き裂かれし永劫、エムラクール', zainama='DOKIDOKI・ザイナマ';
 const demonHand='デーモン・ハンド';
@@ -191,7 +202,9 @@ function selectField(label,entries,value,fn){
 function blank(){return {turn:'不明',step:'不明',board:{自分:{},相手:{}},event:{type:'move'},notes:'',question:''};}
 let state=blank(), serial=0, pickerAction, cursor=[0,0], timer;
 let missingInputKeys=[], inputCheck=null;
-const inputValue=key=>key==='question'||key==='notes'?state[key]:state.event[key];
+const inputValue=key=>key==='question'||key==='notes'?state[key]:
+  key==='shieldLayout'?JSON.stringify(players.map(player=>[state.shieldCountsConfirmed?.[player],state.board[player]['シールドゾーン']])):
+  state.event[key];
 function showRequiredInputs(keys){
   inputCheck={form:state,event:state.event,values:new Map(keys.map(key=>[key,inputValue(key)]))};
   const first=updateRequiredInputs();
@@ -263,6 +276,18 @@ function entries(){
   return players.flatMap(player=>Object.entries(state.board[player]).flatMap(([zone,items])=>items.map((item,i)=>({player,zone,item,position:i+1}))));
 }
 function findEntry(id){return entries().find(row=>String(row.item.id)===String(id));}
+const shieldGroup=item=>item.shieldGroup??'shield-'+item.id;
+const castle=item=>(item.card?.[2]||item.kind)==='城';
+const fortified=item=>castle(item)&&item.shieldFortified===true;
+
+function shieldLabels(items){
+  const groups=new Map();
+  for(const item of items){
+    if(!fortified(item)&&!groups.has(shieldGroup(item)))groups.set(shieldGroup(item),'シールド '+(groups.size+1));
+  }
+  return groups;
+}
+
 function renderBoard(){
   $('board').replaceChildren(...players.map(player=>{
     const panel=element('article',undefined,player==='自分'?'own':'opp');panel.append(element('h3',player+'の状況'));
@@ -270,19 +295,63 @@ function renderBoard(){
       const group=element('div',undefined,'zone'), title=element('div',undefined,'row spread'), cards=element('div',undefined,'cards');
       title.append(element('strong',zone),btn('ゾーンを削除',()=>{
         if(items.length&&!confirm('ゾーンと登録カードを削除しますか？'))return;
+        if(zone==='シールドゾーン')delete state.shieldCountsConfirmed?.[player];
         delete state.board[player][zone];boardChanged();
       },'tiny'));
+      const isShield=zone==='シールドゾーン';
+      const shieldNames=isShield?shieldLabels(items):new Map();
+      if(isShield){
+        const counted=items.filter(item=>fortified(item)||!item.shieldPending);
+        const shields=new Set(counted.filter(item=>!fortified(item)).map(shieldGroup)).size;
+        const up=counted.filter(item=>item.faceUp===true).length;
+        const down=counted.filter(item=>item.faceUp===false).length;
+        const layout=element('div',undefined,'row spread');
+        layout.dataset.inputKey='shieldLayout';
+        const confirmLayout=element('input');
+        confirmLayout.type='checkbox';
+        confirmLayout.checked=state.shieldCountsConfirmed?.[player]===true;
+        confirmLayout.onchange=()=>{
+          (state.shieldCountsConfirmed??={})[player]=confirmLayout.checked;
+          boardChanged();
+        };
+        const complete=element('label');
+        complete.append(confirmLayout,' 全カードを登録した（0枚を含む）');
+        layout.append(element('span',`登録分：シールド ${shields}個 · カード ${counted.length}枚（表 ${up}・裏 ${down}・不明 ${counted.length-up-down}）`),complete);
+        group.append(title,layout);
+      }
       items.forEach((item,i)=>{
         const details=element('details',undefined,'card');
-        details.append(element('summary',(i+1)+'. '+cardLabel(item)+(['マナゾーン','バトルゾーン'].includes(zone)&&item.tapped?'（タップ済み）':'')+
+        const shieldLabel=isShield?(fortified(item)?'要塞化している城':shieldNames.get(shieldGroup(item)))+' · '+
+          (item.faceUp===true?'表向き':item.faceUp===false?'裏向き':'向き不明')+(!fortified(item)&&item.shieldPending?' · 待機中':'')+' ／ ':'';
+        details.append(element('summary',shieldLabel+(i+1)+'. '+cardLabel(item)+(['マナゾーン','バトルゾーン'].includes(zone)&&item.tapped?'（タップ済み）':'')+
           (zone==='バトルゾーン'&&item.evolutionBaseOf?'（進化元）':'')));
         const menu=element('div',undefined,'menu');
         if(item.card)menu.append(btn('正式名称をコピー',()=>copy(name(item)),'tiny'),btn('説明欄へ挿入',()=>{details.open=false;insert(name(item),...cursor);},'tiny'));
-        if(zone==='シールドゾーン' && item.card){
-          menu.append(selectField('カードの向き',[['','不明'],['up','表向き'],['down','裏向き']],
+        if(isShield){
+          if(!fortified(item))menu.append(selectField('カードの向き',[['','不明'],['up','表向き'],['down','裏向き']],
             item.faceUp===true?'up':item.faceUp===false?'down':'',value=>{
-              item.faceUp=value===''?null:value==='up';refresh();
+              item.faceUp=value===''?null:value==='up';boardChanged();
             }));
+          if(castle(item))menu.append(selectField('城の状態',[['shield','シールドを構成している'],['fortified','シールドを要塞化している']],
+            fortified(item)?'fortified':'shield',value=>{
+              item.shieldFortified=value==='fortified';
+              if(item.shieldFortified)item.faceUp=true;
+              boardChanged();
+            }));
+          if(!fortified(item)){
+            const key=shieldGroup(item);
+            menu.append(selectField('シールドの束',[['','別のシールドにする'],...shieldNames],key,value=>{
+              item.shieldGroup=value||'shield-'+(++serial);
+              item.shieldPending=value!==''&&items.some(other=>other!==item&&shieldGroup(other)===value&&other.shieldPending);
+              boardChanged();
+            }),selectField('このシールドの状態',[['active','通常'],['pending','手札に加える前の使用宣言待ち']],
+              item.shieldPending?'pending':'active',value=>{
+                for(const other of items)if(!fortified(other)&&shieldGroup(other)===key)other.shieldPending=value==='pending';
+                boardChanged();
+              }),btn('このシールドに重ねる',()=>choose('重ねるカードを登録',choice=>{
+                items.push({...choice,id:++serial,shieldGroup:key,shieldPending:item.shieldPending});boardChanged();
+              },true),'tiny'));
+          }
         }
         if(zone==='マナゾーン'){
           menu.append(selectField('マナカードの状態',[['','不明'],['ready','アンタップ'],['tapped','タップ済み']],
@@ -337,12 +406,18 @@ function renderBoard(){
               }));
           }
         }
-        menu.append(btn('変更',()=>choose('カードを変更',choice=>{items[i]={...choice,id:item.id};boardChanged();},true),'tiny'),
+        menu.append(btn('変更',()=>choose('カードを変更',choice=>{
+          items[i]={...choice,id:item.id};
+          if(isShield)Object.assign(items[i],{faceUp:item.faceUp,shieldGroup:item.shieldGroup,shieldPending:item.shieldPending,
+            shieldFortified:castle(items[i])&&item.shieldFortified});
+          boardChanged();
+        },true),'tiny'),
           btn('削除',()=>{items.splice(i,1);boardChanged();},'tiny'));
         details.append(menu);cards.append(details);
       });
       cards.append(btn('＋ カードを追加',()=>choose('カードを登録',choice=>{items.push({...choice,id:++serial});boardChanged();},true)));
-      group.append(title,cards);panel.append(group);
+      if(!isShield)group.append(title);
+      group.append(cards);panel.append(group);
     }
     const select=element('select');select.setAttribute('aria-label',player+'のゾーンを追加');
     options(select,[['','＋ ゾーンを追加'],...zones.filter(zone=>!Object.hasOwn(state.board[player],zone))],'');
@@ -530,14 +605,15 @@ function renderEvent(){
       ['replacement_unavailable','実行できない置換先'],['attack_declaration','攻撃宣言'],
       ['attack_target','攻撃先の指定'],['block','ブロックの可否'],
       ['attack_result','攻撃の終了・ブレイク・ダイレクトアタック'],['breaker_selection','複数のブレイカー能力から選択'],
-      ['cost_shortage','代替コストと解決中の枚数不足']
+      ['cost_shortage','代替コストと解決中の枚数不足'],
+      ['shield_counts','シールドの個数・カードの枚数・表裏'],['mana_charge','通常のマナチャージの可否']
     ],()=>{
       for(const key of ['origin','destination','method','resolved','effectCount','handCount','drawCount',
         'targetCount','deckCount','lossPrevention','connector','attempt','selectionScope','power','powerAfter',
         'exLife','firstPossible','fallbackPossible','candidateSide','combatTapped','combatProhibited',
         'sinceTurnStart','attackException','combatTarget','canAttackUntapped','hasBlocker','blockerIsTarget',
         'reachesPlayer','shieldCount','breakCount','breakers','breakersConfirmed','selectedBreaker',
-        'costMode','availableCount','attackDeparture','attackDepartureTiming'])delete state.event[key];
+        'costMode','availableCount','attackDeparture','attackDepartureTiming','actor','alreadyCharged','chargeLimitModified'])delete state.event[key];
       renderEvent();
       refresh();
     })];
@@ -545,6 +621,15 @@ function renderEvent(){
       eventSelect('確定した移動先','destination',basicZoneOptions));
     if(kind==='summon')fields.push(eventSelect('出した方法','method',[...optional,'召喚',['召喚せずに出した','効果で出した（召喚扱いなし）']]));
     if(kind==='waiting')fields.push(eventSelect('誘発時に処理していた元の効果','resolved',[...optional,['no','処理中'],['yes','完了']]));
+    if(kind==='shield_counts')fields.push(eventSelect('シールドゾーンを確認するプレイヤー','actor',[...optional,...players]),
+      element('p','盤面でシールドゾーンを追加し、重なりと表裏を登録してください。すべて登録したら確認欄にチェックを入れてください。','muted'));
+    if(kind==='mana_charge')fields.push(
+      eventSelect('チャージするプレイヤー','actor',[...optional,...players]),
+      eventText('チャージ直前の手札総枚数','handCount','例：0（手札を登録済みなら省略可）'),
+      eventSelect('このステップですでに通常のチャージをしたか','alreadyCharged',
+        [...optional,['no','まだチャージしていない'],['yes','チャージ済み']]),
+      eventSelect('チャージの回数・可否を変える効果があるか','chargeLimitModified',
+        [...optional,['no','なし'],['yes','あり']]));
     if(kind==='discard')fields.push(eventText('指示された捨て札の枚数','effectCount','例：2'),
       eventText('処理直前の手札総枚数','handCount','例：0'));
     if(kind==='draw')fields.push(eventText('引ける上限枚数','effectCount','例：3'),eventText('選びたい枚数','drawCount','例：0'));
@@ -611,7 +696,7 @@ function renderEvent(){
         fields.push(eventSelect('ブレイク判定直前に攻撃が相手プレイヤーに届くか','reachesPlayer',
           [...optional,['yes','相手プレイヤーに届く'],['no','ブロック・攻撃先の変更・攻撃終了で届かない']],renderEvent));
         if(state.event.reachesPlayer==='yes')fields.push(
-          eventText('ダイレクトアタックステップに入った時点の相手のシールド枚数','shieldCount','例：1'),
+          eventText('ダイレクトアタックステップに入った時点のシールドの個数','shieldCount','例：1（盤面で確認済みなら省略可）'),
           eventText('適用するブレイク枚数','breakCount','例：2 または すべて'));
       }
     }
@@ -700,10 +785,13 @@ function boardChanged(){
 }
 function cardData(item){
   if(!item)return null;
-  if(!item.card)return {entryId:item.id,kind:item.kind,label:name(item)};
+  const shield={...(item.faceUp == null?{}:{faceUp:item.faceUp}),
+    ...(item.shieldGroup == null?{}:{shieldGroup:item.shieldGroup}),...(item.shieldPending?{shieldPending:true}:{}),
+    ...(fortified(item)?{shieldFortified:true}:{})};
+  if(!item.card)return {entryId:item.id,kind:item.kind,label:name(item),...shield};
   const [officialName,,type,printingId,faceIndex,sourceUrl,faceName]=item.card;
   return {entryId:item.id,name:officialName,type,printingId,faceIndex,sourceUrl,faceName,
-    ...(item.faceUp == null?{}:{faceUp:item.faceUp}),...(item.tapped == null?{}:{tapped:item.tapped}),
+    ...shield,...(item.tapped == null?{}:{tapped:item.tapped}),
     ...(item.exShieldId == null?{}:{exShieldId:item.exShieldId}),
     ...(item.owner == null?{}:{owner:item.owner}),
     ...(item.stackPosition == null?{}:{stackPosition:item.stackPosition}),
@@ -774,7 +862,8 @@ function eventData(){
       breakCount:own('breakCount')?.trim()==='すべて'?'all':count('breakCount'),breakers:event.breakers||[],
       breakersConfirmed:yesNo('breakersConfirmed'),selectedBreaker:own('selectedBreaker'),
       costMode:own('costMode'),availableCount:count('availableCount'),attackDeparture:own('attackDeparture'),
-      attackDepartureTiming:own('attackDepartureTiming')});
+      attackDepartureTiming:own('attackDepartureTiming'),player:own('actor'),
+      alreadyCharged:yesNo('alreadyCharged'),chargeLimitModified:yesNo('chargeLimitModified')});
   }else if(event.type==='guided_multiple'){
     Object.assign(base,{kind:own('basicKind'),sourceResolved:yesNo('resolved'),declarationsConfirmed:yesNo('declarationsConfirmed'),
       shieldOriginal:event.shieldOriginal||[],shieldNew:event.shieldNew||[],shieldCompleted:event.shieldCompleted||[],
@@ -817,7 +906,9 @@ function refresh(){
   $('question').readOnly=guided;
   if(guided||$('question').value!==state.question)$('question').value=guided?question:state.question;
   const data={schemaVersion:1,boardTiming:'before_event',turn:{player:state.turn,step:state.step},
-    board:players.map(player=>({player,zones:Object.entries(state.board[player]).map(([zone,items])=>({zone,cards:items.map(cardData)}))})),
+    board:players.map(player=>({player,zones:Object.entries(state.board[player]).map(([zone,items])=>({
+      zone,cards:items.map(item=>cardData(zone==='シールドゾーン'?{...item,shieldGroup:shieldGroup(item)}:item)),
+      ...(zone==='シールドゾーン'&&state.shieldCountsConfirmed?.[player]?{shieldCountsConfirmed:true}:{})}))})),
     event,description:state.notes.trim(),question,missingFields:missing};
   if(!data.question&&!guided&&event.type!=='tap_replacement')requireInput('question','聞きたいこと');
   const unknownNames=[...data.description.matchAll(/《([^》]+)》/gu)].map(match=>match[1]).filter(name=>!byName.has(name));
@@ -855,11 +946,12 @@ function resolveZone(value){
 function loadPreset(form){
   state=blank();state.turn=form.turn_owner||'不明';state.question=form.question||'';
   if(form.step)state.step=form.step;
+  if(form.shieldCountsConfirmed)state.shieldCountsConfirmed={...form.shieldCountsConfirmed};
   if(form.initialZoneCounts)state.initialZoneCounts=structuredClone(form.initialZoneCounts);
   if(form.initialDeckLossPrevention)state.initialDeckLossPrevention={...form.initialDeckLossPrevention};
   for(const {player='自分',zone,card:label,...flags} of form.board||[]){
     const card=byName.get(label);
-    (state.board[player][zone]??=[]).push(card?{id:++serial,card,...flags}:{id:++serial,kind:'クリーチャー',label});
+    (state.board[player][zone]??=[]).push(card?{id:++serial,card,...flags}:{id:++serial,kind:'クリーチャー',label,...flags});
   }
   const event=form.event;state.event={type:event.type};
   if(event.type==='basic'||event.type==='guided_multiple'){
@@ -951,7 +1043,7 @@ $('results').onkeydown=event=>{
   }
 };
 $('close').onclick=()=>$('picker').close();
-options($('kind'),['カード','クリーチャー','呪文','タマシード','クロスギア','その他'],'クリーチャー');
+options($('kind'),['カード','クリーチャー','呪文','タマシード','クロスギア','城','その他'],'クリーチャー');
 $('add-unknown').onclick=()=>chosen({kind:$('kind').value});
 $('insert').onclick=()=>choose('説明欄にカード名を挿入',item=>insert(item.card[0],...cursor));
 $('copy-text').onclick=()=>copy($('preview').value);
@@ -974,5 +1066,5 @@ renderAll();
 <script src="./api-config.js"></script>
 <script src="./wisdom_web_assets/pending-history.js?v=86d5976e"></script>
 <script src="./wisdom_web_assets/judge-client.js?v=9663c001"></script>
-<script src="./wisdom_web_assets/judge-controls.js?v=b1a7eaed"></script>
+<script src="./wisdom_web_assets/judge-controls.js?v=d030224e"></script>
 </html>

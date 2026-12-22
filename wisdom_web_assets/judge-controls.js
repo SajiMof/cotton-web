@@ -23,6 +23,11 @@ function addPaymentContinuation(data, snapshot, revision) {
           old.splice(old.indexOf(item),1);
         }
         delete item.faceUp;
+        delete item.shieldGroup;
+        delete item.shieldPending;
+        delete item.shieldFortified;
+        if (row?.zone === 'シールドゾーン') delete state.shieldCountsConfirmed?.[row.player];
+        if (card.zone === 'シールドゾーン') delete state.shieldCountsConfirmed?.[card.player];
         delete item.tapped;
         (state.board[card.player][card.zone] ??= []).push(item);
       }
@@ -99,6 +104,11 @@ function addBoardChange(data, snapshot, revision) {
       origin.splice(origin.indexOf(row.item), 1);
       delete row.item.tapped;
       delete row.item.faceUp;
+      delete row.item.shieldGroup;
+      delete row.item.shieldPending;
+      delete row.item.shieldFortified;
+      if (row.zone === 'シールドゾーン') delete state.shieldCountsConfirmed?.[row.player];
+      if (zone === 'シールドゾーン') delete state.shieldCountsConfirmed?.[owner];
       delete row.item.evolutionBaseOf;
       delete row.item.stackPosition;
       delete row.item.stackConfirmed;
