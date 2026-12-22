@@ -66,6 +66,9 @@ const basicQuestions={
   cost_shortage:'必要な枚数に足りない場合、この処理を行えますか？',
   shield_counts:'現在のシールドの個数、カードの枚数、表裏の内訳は？',
   mana_charge:'この状況で、通常のマナチャージはできますか？',
+  turn_start:'ターン開始時にどのカードをアンタップし、どの能力から解決しますか？',
+  turn_draw:'このターンの通常ドローは何枚ですか？',
+  effect_expiry:'この継続効果は、現在も有効ですか？',
   shield_order:'宣言したシールド能力と通常の誘発を、どの順番で解決しますか？',
   shield_nested:'追加ブレイクで宣言した能力は、いつ解決しますか？',
   spell_self_move:'スペルサイクリカで唱えたブレイン・チャージャーは、解決後どこに置きますか？',
@@ -105,7 +108,12 @@ const basicPresets=[
   ['B23','クリーチャーを攻撃し、パワー差で破壊',{basicKind:'attack_result',reachesPlayer:'no',
     battleMode:'target',battleAttackerPower:'2000',battleDefenderPower:'1000',battleConfirmed:'yes'}],
   ['B24','同じパワーのクリーチャーにブロックされ、両方が破壊',{basicKind:'attack_result',reachesPlayer:'no',
-    battleMode:'blocker',battleAttackerPower:'2000',battleDefenderPower:'2000',battleConfirmed:'yes'}]
+    battleMode:'blocker',battleAttackerPower:'2000',battleDefenderPower:'2000',battleConfirmed:'yes'}],
+  ['B25','ターン開始時のアンタップと開始時の能力',{basicKind:'turn_start',untapConfirmed:'yes',
+    turnTriggers:[{player:'自分',label:'《Kl’avia Mondo》の開始時能力'},{player:'相手',label:'《The邪悪 寄成ギョウ》の開始時能力'}]}],
+  ['B26','先攻1ターン目の通常ドロー',{basicKind:'turn_draw',openingDraw:'first'}],
+  ['B27','後攻1ターン目の通常ドロー',{basicKind:'turn_draw',openingDraw:'later',drawModified:'no',deckCount:'35'}],
+  ['B28','攻撃終了時の能力を処理中の継続効果',{basicKind:'effect_expiry',effectDuration:'combat',expiryStage:'end_abilities'}]
 ].map(([id,label,event])=>({id,label,event:{...event,type:'basic'}}));
 Object.assign(basicPresets.find(form=>form.id==='B21'),{
   shieldCountsConfirmed:{相手:true},
@@ -118,6 +126,12 @@ for(const [id,defender] of [['B23','青銅の鎧'],['B24','蒼天の守護者ラ
     board:[{zone:'バトルゾーン',card:'アクア・ハルカス',tapped:true},
       {player:'相手',zone:'バトルゾーン',card:defender,tapped:true}]});
 }
+Object.assign(basicPresets.find(form=>form.id==='B25'),{turn_owner:'自分',step:'ターン開始時',
+  untapExempt:['D2B バブール'],
+  board:[{zone:'バトルゾーン',card:'Kl’avia Mondo',tapped:true},{zone:'バトルゾーン',card:'D2B バブール',tapped:true},
+    {zone:'マナゾーン',card:'デーモン・ハンド',tapped:true},
+    {player:'相手',zone:'バトルゾーン',card:'The邪悪 寄成ギョウ',tapped:true}]});
+for(const id of ['B26','B27'])Object.assign(basicPresets.find(form=>form.id===id),{turn_owner:'自分',step:'ドローステップ'});
 const claiash='頂上電融 クライアッシュ“覇星” ’22', skySword='逆転の剣スカイソード';
 const emrakul='引き裂かれし永劫、エムラクール', zainama='DOKIDOKI・ザイナマ';
 const demonHand='デーモン・ハンド';
@@ -415,6 +429,13 @@ function renderBoard(){
               }));
           }
         }
+        if(zone==='バトルゾーン'&&!item.evolutionBaseOf&&item.card?.[2]!=='クリーチャー'&&
+          item.card?.[0]!=='ウェイブ ＜クリラン.Star＞'){
+          menu.append(selectField('カードの位相',[['','不明'],['ready','アンタップ'],['tapped','タップ済み']],
+            item.tapped===true?'tapped':item.tapped===false?'ready':'',value=>{
+              item.tapped=value===''?null:value==='tapped';boardChanged();
+            }));
+        }
         menu.append(btn('変更',()=>choose('カードを変更',choice=>{
           items[i]={...choice,id:item.id};
           if(isShield)Object.assign(items[i],{faceUp:item.faceUp,shieldGroup:item.shieldGroup,shieldPending:item.shieldPending,
@@ -435,6 +456,10 @@ function renderBoard(){
   }));
 }
 function setEvent(key,value){
+  if((key==='eventTurn'||key==='eventStep')&&state.event[key]!==value){
+    resetTurnProgress();
+    if(key==='eventTurn')delete state.event.untapExceptions;
+  }
   if(['reachesPlayer','battleMode','battleAttacker','battleDefender','battleAttackerPower',
     'battleDefenderPower','battleConfirmed','attackDeparture','eventTurn','eventStep'].includes(key)&&state.event[key]!==value){
     delete state.event.battleReplacements;
@@ -453,6 +478,12 @@ function setEvent(key,value){
     delete state.event.massReplacementChoices;
   }
   state.event[key]=value;refresh();
+}
+function resetTurnProgress(){
+  delete state.event.untapApplied;
+  delete state.event.turnCompleted;
+  delete state.event.turnTriggersConfirmed;
+  delete state.event.drawRecorded;
 }
 function eventSelect(label,key,values,after){
   const wrapper=selectField(label,values,state.event[key]||'',value=>{setEvent(key,value);if(after)after(value);});
@@ -499,6 +530,56 @@ function shieldEntries(label,key,kinds,rows=state.event[key]||[],onChange=null){
   });
   group.append(btn('能力を追加',()=>update([...rows,{player:'自分',kind:kinds[0]}])));
   return group;
+}
+function startTurnFields(optional){
+  const event=state.event;
+  if(!event.untapApplied){
+    const turn=event.eventTurn||state.turn;
+    const group=element('fieldset');
+    group.dataset.inputKey='untapExceptions';
+    group.append(element('legend','アンタップしないことが確定したカード'));
+    for(const row of entries().filter(({player,zone,item})=>player===turn&&
+      ['バトルゾーン','マナゾーン'].includes(zone)&&item.tapped===true&&!item.evolutionBaseOf)){
+      const input=element('input');
+      input.type='checkbox';
+      const id=String(row.item.id);
+      input.checked=(event.untapExceptions||[]).includes(id);
+      input.onchange=()=>{
+        const checked=(event.untapExceptions||[]).filter(key=>key!==id);
+        setEvent('untapExceptions',input.checked?[...checked,id]:checked);
+      };
+      group.append(field(row.zone+' · '+name(row.item)+'［個体 '+id+'］',input));
+    }
+    return [group,eventSelect('ターン・プレイヤーの盤面・位相とアンタップの例外', 'untapConfirmed',
+      [...optional,['yes','カードと例外をすべて確認済み']])];
+  }
+  const rows=event.turnTriggers||[];
+  const locked=!!event.turnCompleted?.length;
+  const group=element('fieldset');
+  group.dataset.inputKey='turnTriggers';
+  group.append(element('legend','アンタップ後に扱う開始時の待機能力'));
+  const update=next=>{
+    delete event.turnTriggersConfirmed;
+    setEvent('turnTriggers',next);
+    renderEvent();
+  };
+  rows.forEach((row,index)=>{
+    const label=element('input');
+    label.value=row.label;
+    label.maxLength=160;
+    label.disabled=locked;
+    label.onchange=()=>update(rows.map((item,i)=>i===index?{...item,label:label.value.trim()}:item));
+    const actor=selectField('能力 '+(index+1)+' のプレイヤー',players,row.player,
+      value=>update(rows.map((item,i)=>i===index?{...item,player:value}:item)));
+    actor.querySelector('select').disabled=locked;
+    group.append(actor,field('能力 '+(index+1)+' のカード名・識別名',label));
+    if(!locked)group.append(btn('能力 '+(index+1)+' を削除',()=>update(rows.filter((_,i)=>i!==index))));
+  });
+  if(!locked)group.append(btn('開始時の能力を追加',()=>update([...rows,{player:'自分',label:''}])));
+  const confirmed=eventSelect('両プレイヤーの開始時の待機能力', 'turnTriggersConfirmed',
+    [...optional,['yes','0件の場合も含めて確認済み']]);
+  confirmed.querySelector('select').disabled=locked;
+  return [group,confirmed];
 }
 function renderEvent(){
   const type=state.event.type, optional=[['','不明']];
@@ -619,7 +700,9 @@ function renderEvent(){
       ['attack_target','攻撃先の指定'],['block','ブロックの可否'],
       ['attack_result','攻撃の終了・ブレイク・ダイレクトアタック'],['breaker_selection','複数のブレイカー能力から選択'],
       ['cost_shortage','代替コストと解決中の枚数不足'],
-      ['shield_counts','シールドの個数・カードの枚数・表裏'],['mana_charge','通常のマナチャージの可否']
+      ['shield_counts','シールドの個数・カードの枚数・表裏'],['mana_charge','通常のマナチャージの可否'],
+      ['turn_start','ターン開始時のアンタップと待機能力'],['turn_draw','通常ドローと先攻1ターン目'],
+      ['effect_expiry','継続効果が切れる時点']
     ],()=>{
       for(const key of ['origin','destination','method','resolved','effectCount','handCount','drawCount',
         'targetCount','deckCount','lossPrevention','connector','attempt','selectionScope','power','powerAfter',
@@ -628,7 +711,9 @@ function renderEvent(){
         'reachesPlayer','shieldCount','breakCount','breakers','breakersConfirmed','selectedBreaker',
         'costMode','availableCount','attackDeparture','attackDepartureTiming','actor','alreadyCharged','chargeLimitModified',
         'battleMode','battleAttacker','battleDefender','battleAttackerPower','battleDefenderPower',
-        'battleConfirmed','battleReplacements'])delete state.event[key];
+        'battleConfirmed','battleReplacements','untapConfirmed','untapExceptions','turnTriggers','openingDraw',
+        'drawModified','effectDuration','expiryStage'])delete state.event[key];
+      resetTurnProgress();
       renderEvent();
       refresh();
     })];
@@ -636,6 +721,29 @@ function renderEvent(){
       eventSelect('確定した移動先','destination',basicZoneOptions));
     if(kind==='summon')fields.push(eventSelect('出した方法','method',[...optional,'召喚',['召喚せずに出した','効果で出した（召喚扱いなし）']]));
     if(kind==='waiting')fields.push(eventSelect('誘発時に処理していた元の効果','resolved',[...optional,['no','処理中'],['yes','完了']]));
+    if(kind==='turn_start')fields.push(...startTurnFields(optional));
+    if(kind==='turn_draw'){
+      const opening=eventSelect('先攻プレイヤーの最初のターンか','openingDraw',
+        [...optional,['first','先攻の最初のターン'],['later','後攻の最初のターン、またはそれ以降']],renderEvent);
+      opening.querySelector('select').disabled=state.event.drawRecorded===true;
+      fields.push(opening);
+      if(state.event.openingDraw==='later'&&!state.event.drawRecorded){
+        fields.push(eventSelect('通常ドローを禁止・変更・置換する効果','drawModified',[...optional,['no','なし'],['yes','あり']]),
+          eventText('ドロー直前の山札の残り枚数','deckCount','例：35'),
+          eventSelect('山札切れによる敗北を防ぐ効果','lossPrevention',[...optional,['no','なし'],['yes','あり']]));
+      }
+    }
+    if(kind==='effect_expiry'){
+      const duration=state.event.effectDuration;
+      fields.push(eventSelect('効果の文面で指定された期間','effectDuration',[
+        ...optional,['combat','攻撃中・ブロック中'],['turn','そのターン中・ターンの終わりまで'],
+        ['step_start','指定ステップまで（開始時）'],['step_end','指定ステップの終わりまで']
+      ],()=>{delete state.event.expiryStage;renderEvent();refresh();}));
+      if(duration)fields.push(eventSelect('現在の進行状況','expiryStage',duration.startsWith('step')?
+        [...optional,['before_step','指定ステップより前'],['in_step','指定ステップ中'],['after_step','指定ステップの終了後']]:
+        [...optional,['before_end','その攻撃またはターンの終了ステップより前'],
+          ['end_abilities','終了時の能力を処理している'],['end_complete','終了時の能力の処理をすべて終えた']]));
+    }
     if(kind==='shield_counts')fields.push(eventSelect('シールドゾーンを確認するプレイヤー','actor',[...optional,...players]),
       element('p','盤面でシールドゾーンを追加し、重なりと表裏を登録してください。すべて登録したら確認欄にチェックを入れてください。','muted'));
     if(kind==='mana_charge')fields.push(
@@ -800,14 +908,16 @@ function renderEvent(){
   } else fields=[eventText('起きた処理','causeNote')];
   $('event').replaceChildren(...fields);
   $('event-time').replaceChildren(eventSelect('出来事当時のターン','eventTurn',[['','現在と同じ'],...players,'不明'],
-    ()=>{if(state.event.battleMode)renderEvent();}),
-    eventSelect('出来事当時のステップ','eventStep',[['','現在と同じ'],...steps]));
+    ()=>{if(state.event.battleMode||state.event.basicKind==='turn_start'||state.event.basicKind==='turn_draw')renderEvent();}),
+    eventSelect('出来事当時のステップ','eventStep',[['','現在と同じ'],...steps],
+      ()=>{if(state.event.basicKind==='turn_start'||state.event.basicKind==='turn_draw')renderEvent();}));
   updateRequiredInputs();
 }
 function boardChanged(){
   delete state.event.replacementChoice;
   delete state.event.massReplacementChoices;
   delete state.event.battleReplacements;
+  if(state.event.untapExceptions)state.event.untapExceptions=state.event.untapExceptions.filter(id=>findEntry(id)?.item.tapped===true);
   if(state.event.manaIds)state.event.manaIds=state.event.manaIds.filter(id=>findEntry(id));
   for(const key of ['causeRef','targetRef','executionRef','discardCostRef','spellTargetRef','backShieldRef','doubleManaRef',
     'battleAttacker','battleDefender']){
@@ -824,7 +934,8 @@ function cardData(item){
   const shield={...(item.faceUp == null?{}:{faceUp:item.faceUp}),
     ...(item.shieldGroup == null?{}:{shieldGroup:item.shieldGroup}),...(item.shieldPending?{shieldPending:true}:{}),
     ...(fortified(item)?{shieldFortified:true}:{})};
-  if(!item.card)return {entryId:item.id,kind:item.kind,label:name(item),...shield};
+  if(!item.card)return {entryId:item.id,kind:item.kind,label:name(item),...shield,
+    ...(item.tapped == null?{}:{tapped:item.tapped})};
   const [officialName,,type,printingId,faceIndex,sourceUrl,faceName]=item.card;
   return {entryId:item.id,name:officialName,type,printingId,faceIndex,sourceUrl,faceName,
     ...shield,...(item.tapped == null?{}:{tapped:item.tapped}),
@@ -906,7 +1017,11 @@ function eventData(){
       alreadyCharged:yesNo('alreadyCharged'),chargeLimitModified:yesNo('chargeLimitModified'),
       battleMode:own('battleMode'),battleAttacker:own('battleAttacker'),battleDefender:own('battleDefender'),
       battleAttackerPower:count('battleAttackerPower'),battleDefenderPower:count('battleDefenderPower'),
-      battleConfirmed:yesNo('battleConfirmed'),battleReplacements:event.battleReplacements||{}});
+      battleConfirmed:yesNo('battleConfirmed'),battleReplacements:event.battleReplacements||{},
+      untapConfirmed:yesNo('untapConfirmed'),untapApplied:event.untapApplied===true,untapExceptions:event.untapExceptions||[],
+      turnTriggersConfirmed:yesNo('turnTriggersConfirmed'),turnTriggers:event.turnTriggers||[],
+      turnCompleted:event.turnCompleted||[],openingDraw:own('openingDraw'),drawModified:yesNo('drawModified'),
+      drawRecorded:event.drawRecorded===true,effectDuration:own('effectDuration'),expiryStage:own('expiryStage')});
   }else if(event.type==='guided_multiple'){
     Object.assign(base,{kind:own('basicKind'),sourceResolved:yesNo('resolved'),declarationsConfirmed:yesNo('declarationsConfirmed'),
       shieldOriginal:event.shieldOriginal||[],shieldNew:event.shieldNew||[],shieldCompleted:event.shieldCompleted||[],
@@ -999,6 +1114,8 @@ function loadPreset(form){
   const event=form.event;state.event={type:event.type};
   if(event.type==='basic'||event.type==='guided_multiple'){
     state.event={...event};
+    if(form.untapExempt)state.event.untapExceptions=entries()
+      .filter(row=>row.player===state.turn&&form.untapExempt.includes(name(row.item))).map(row=>String(row.item.id));
     if(event.battleMode){
       for(const [key,player] of [['battleAttacker','自分'],['battleDefender','相手']]){
         const row=entries().find(row=>row.player===player&&row.zone==='バトルゾーン');
@@ -1052,6 +1169,10 @@ function renderAll(){
   $('turn').replaceChildren(...['自分','相手','不明'].map(owner=>{
     const label=element('label'),input=element('input');input.type='radio';input.name='turn';input.checked=state.turn===owner;
     input.onchange=()=>{
+      if(!state.event.eventTurn){
+        resetTurnProgress();
+        delete state.event.untapExceptions;
+      }
       state.turn=owner;
       delete state.event.replacementChoice;
       delete state.event.massReplacementChoices;
@@ -1059,6 +1180,7 @@ function renderAll(){
         delete state.event.battleReplacements;
         renderEvent();
       }
+      if(state.event.basicKind==='turn_start'||state.event.basicKind==='turn_draw')renderEvent();
       if(state.event.type==='guided_multiple'){
         state.event.shieldCompleted=[];
         state.event.shieldBreaks=[];
@@ -1066,7 +1188,12 @@ function renderAll(){
       refresh();
     };label.append(input,owner==='不明'?'不明':owner+'のターン');return label;
   }));
-  $('step').replaceChildren(selectField('現在のステップ',steps,state.step,value=>{state.step=value;refresh();}));
+  $('step').replaceChildren(selectField('現在のステップ',steps,state.step,value=>{
+    if(!state.event.eventStep)resetTurnProgress();
+    state.step=value;
+    if(state.event.basicKind==='turn_start'||state.event.basicKind==='turn_draw')renderEvent();
+    refresh();
+  }));
   options($('event-type'),Object.entries(types),state.event.type);
   $('notes').value=state.notes;$('question').value=state.question;remember();
   $('inline').replaceChildren();renderBoard();renderEvent();refresh();
@@ -1118,6 +1245,6 @@ renderAll();
 </script>
 <script src="./api-config.js"></script>
 <script src="./wisdom_web_assets/pending-history.js?v=aa58bc24"></script>
-<script src="./wisdom_web_assets/judge-client.js?v=ec8f1ad3"></script>
-<script src="./wisdom_web_assets/judge-controls.js?v=55ebf929"></script>
+<script src="./wisdom_web_assets/judge-client.js?v=12e48b86"></script>
+<script src="./wisdom_web_assets/judge-controls.js?v=4a5580f8"></script>
 </html>

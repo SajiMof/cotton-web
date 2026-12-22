@@ -160,7 +160,7 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
       return;
     }
     if (data.status === 'hold') {
-      if (payload.event.type === 'guided_multiple' || attackBattle) resolutionActions.replaceChildren();
+      if (payload.event.type === 'guided_multiple' || payload.event.type === 'basic') resolutionActions.replaceChildren();
       answer.textContent = data.text + '\n' + data.issues.join('、') + pending;
       if (data.battle_replacement && ((resolution && battleAction) || attackBattle)) {
         resolutionActions.replaceChildren();
@@ -340,6 +340,7 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
       .replace(/https?:\/\/[A-Za-z0-9._~:/?#@!$&%+,;=*-]+/gi, '').trim();
     answer.textContent = body + pending + battles + grLog + zoneLog + manaLog + handCounts + otherCounts + manualLog;
     appendCitations(data.citations ?? legacyCitations(data));
+    if (data.untap_change || data.turn_draw_change || data.turn_trigger_choices) addTurnControls(data, formSnapshot, revision);
     if (data.board_change || data.execution) addBoardChange(data, formSnapshot, revision);
     const zoneChanged = data.zone_log?.some(entry=>
       entry.drawn || entry.discarded_cards?.length || entry.recovered_cards?.length || entry.mana_cards?.length);

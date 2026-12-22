@@ -51,6 +51,61 @@ function manaPlacementLine(card) {
   return '\n  《' + card.name + '》 → ' + card.player +
     'のマナゾーン（' + phase + '）。' + (card.placement_reasons || []).join('');
 }
+function turnChangeCurrent(snapshot, revision){
+  if ($('json').textContent === snapshot && (revision === null || historyRevision === revision)) return true;
+  answer.textContent = 'フォームが変わりました。盤面を反映する前に裁定を確認してください。';
+  resolutionActions.replaceChildren();
+  return false;
+}
+function addTurnControls(data, snapshot, revision) {
+  const untap = data.untap_change;
+  if (untap) resolutionActions.append(btn(untap.ids.length ? '同時にアンタップして開始時の能力へ' : '開始時の能力へ', () => {
+    if (!turnChangeCurrent(snapshot, revision)) return;
+    const rows = untap.ids.map(findEntry);
+    if (rows.some(row=>!row || row.player!==untap.player || row.item.tapped!==true)) return;
+    for (const row of rows) row.item.tapped = false;
+    state.event.untapApplied = true;
+    resolutionActions.replaceChildren();
+    renderBoard();
+    renderEvent();
+    refresh();
+    answer.textContent = 'アンタップを盤面に反映しました。待機した能力を確認してください。';
+  }));
+  const draw = data.turn_draw_change;
+  if (draw) {
+    const applyDraw = (item, index) => {
+      if (!turnChangeCurrent(snapshot, revision)) return;
+      const board = state.board[draw.player];
+      if (index !== null) board['山札'].splice(index,1);
+      (board['手札'] ??= []).push(item);
+      ((state.initialZoneCounts ??= {})[draw.player] ??= {})['山札'] = draw.remaining;
+      if (Object.hasOwn(state.initialHandCounts || {}, draw.player)) state.initialHandCounts[draw.player]++;
+      state.event.drawRecorded = true;
+      resolutionActions.replaceChildren();
+      renderBoard();
+      renderEvent();
+      refresh();
+      if (typeof renderInitialCounts === 'function') renderInitialCounts();
+      answer.textContent = draw.gameOver ? '最後の1枚を引き、山札が0枚になったため敗北しました。' :
+        'ドローを盤面に反映しました。';
+    };
+    const deck = state.board[draw.player]['山札'] || [];
+    for (const [index,item] of deck.entries()) resolutionActions.append(btn('山札の一番上として引く：'+name(item),
+      () => applyDraw(item,index)));
+    if (deck.length <= draw.remaining) resolutionActions.append(btn('未登録の山札の一番上を引く', () => {
+      if (!turnChangeCurrent(snapshot, revision)) return;
+      choose('引いたカードを登録', choice=>applyDraw({...choice,id:++serial},null), true);
+    }));
+  }
+  for (const item of data.turn_trigger_choices || []) {
+    resolutionActions.append(btn(item.player+'の「'+item.label+'」の解決を記録', () => {
+      if (!turnChangeCurrent(snapshot, revision)) return;
+      setEvent('turnCompleted', [...(state.event.turnCompleted || []),item.id]);
+      renderEvent();
+      requestRuling();
+    }));
+  }
+}
 function addBoardChange(data, snapshot, revision) {
   const execution = data.execution;
   const change = data.board_change || {kind:'tap', ids:[]};
