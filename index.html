@@ -156,7 +156,17 @@ const basicPresets=[
   ['B55','タップ中のクリーチャーから通常進化',{type:'mana_payment',method:'召喚',player:'自分',card:'クリスタル・ランサー'}],
   ['B56','バトル結果の誘発を先に処理してからスレイヤー',{basicKind:'attack_result',battleMode:'target',reachesPlayer:'no',
     battleAttackerPower:'4000',battleDefenderPower:'1000',battleConfirmed:'yes'}],
-  ['B57','攻撃義務があるクリーチャーを残してターン終了',{basicKind:'step_transition',stepReady:'yes'}]
+  ['B57','攻撃義務があるクリーチャーを残してターン終了',{basicKind:'step_transition',stepReady:'yes'}],
+  ['B58','確定した攻撃先と異なるバトル相手を指定',{basicKind:'attack_result',battleMode:'target',reachesPlayer:'no',
+    battleAttackerPower:'2000',battleDefenderPower:'1000',battleConfirmed:'yes'}],
+  ['B59','クリスタル・ランサーの攻撃をブロックしようとする',{basicKind:'block',blockPass:'no',hasBlocker:'yes',combatProhibited:'no'}],
+  ['B60','攻撃する時と攻撃された時の能力が待機',{basicKind:'attack_declaration',sinceTurnStart:'yes',attackException:'none',
+    combatProhibited:'no',attackTargetProhibited:'no'}],
+  ['B61','強制ブロックの2体を選んで順に解決',{basicKind:'block',blockPass:'multiple',blockOrderConfirmed:'yes'}],
+  ['B62','進化クリーチャーがバトルで負け、進化元も墓地へ移動',{basicKind:'attack_result',battleMode:'target',reachesPlayer:'no',
+    battleAttackerPower:'6000',battleDefenderPower:'10000',battleConfirmed:'yes',battleDefenderWins:'no'}],
+  ['B63','双方の「すべてのバトルに勝つ」が有効',{basicKind:'attack_result',battleMode:'target',reachesPlayer:'no',
+    battleAttackerPower:'10000',battleDefenderPower:'12000',battleConfirmed:'yes',battleAttackerWins:'yes',battleDefenderWins:'yes'}]
 ].map(([id,label,event])=>({id,label,event:{type:'basic',...event}}));
 Object.assign(basicPresets.find(form=>form.id==='B21'),{
   shieldCountsConfirmed:{相手:true},
@@ -239,7 +249,29 @@ for(const [id,extra] of [
       .map(card=>({zone:'マナゾーン',card,tapped:false}))]}],
   ['B56',{board:[{zone:'バトルゾーン',card:'アクア・ハルカス',tapped:true},{zone:'バトルゾーン',card:'屑男',tapped:false},
     {player:'相手',zone:'バトルゾーン',card:'轟速 ジャ・レッド',tapped:true}]}],
-  ['B57',{board:[{zone:'バトルゾーン',card:'凶戦士ブレイズ・クロー',tapped:false}]}]
+  ['B57',{board:[{zone:'バトルゾーン',card:'凶戦士ブレイズ・クロー',tapped:false}]}],
+  ['B58',{activeAttackCard:'アクア・ハルカス',presetAttackStage:'result',presetAttackTarget:'青銅の鎧',board:[
+    {zone:'バトルゾーン',card:'アクア・ハルカス',tapped:true},
+    {player:'相手',zone:'バトルゾーン',card:'蒼天の守護者ラ・ウラ・ギガ',tapped:true},
+    {player:'相手',zone:'バトルゾーン',card:'青銅の鎧',tapped:true}]}],
+  ['B59',{activeAttackCard:'クリスタル・ランサー',presetAttackStage:'block',presetBlocker:'蒼天の守護者ラ・ウラ・ギガ',board:[
+    {zone:'バトルゾーン',card:'クリスタル・ランサー',tapped:true},
+    {player:'相手',zone:'バトルゾーン',card:'蒼天の守護者ラ・ウラ・ギガ',tapped:false}]}],
+  ['B60',{attackCard:'モモダチ ケントナーク',initialAttackTarget:'エンドブリンガー・ドラグーン',board:[
+    {zone:'バトルゾーン',card:'モモダチ ケントナーク',tapped:false},
+    {player:'相手',zone:'バトルゾーン',card:'エンドブリンガー・ドラグーン',tapped:true},
+    {player:'相手',zone:'手札',card:'光牙忍ハヤブサマル'}]}],
+  ['B61',{activeAttackCard:'小結 座美の花',presetAttackStage:'block',
+    presetBlockOrder:['蒼天の守護者ラ・ウラ・ギガ','ガラティア・ドラグーン'],board:[
+    {zone:'バトルゾーン',card:'小結 座美の花',tapped:true},
+    {player:'相手',zone:'バトルゾーン',card:'蒼天の守護者ラ・ウラ・ギガ',tapped:false},
+    {player:'相手',zone:'バトルゾーン',card:'ガラティア・ドラグーン',tapped:false}]}],
+  ['B62',{presetEvolution:['クリスタル・ランサー','アクア・ハルカス'],board:[
+    {zone:'バトルゾーン',card:'クリスタル・ランサー',tapped:true},{zone:'バトルゾーン',card:'アクア・ハルカス',tapped:true},
+    {player:'相手',zone:'バトルゾーン',card:'D２J２ ヴィスエンマ',tapped:true}]}],
+  ['B63',{board:[
+    {zone:'バトルゾーン',card:'D２J２ ヴィスエンマ',tapped:true},
+    {player:'相手',zone:'バトルゾーン',card:'D２J２ ヴィスエンマ',tapped:true}]}]
 ])Object.assign(basicPresets.find(form=>form.id===id),{turn_owner:'自分',step:'攻撃ステップ',...extra});
 const claiash='頂上電融 クライアッシュ“覇星” ’22', skySword='逆転の剣スカイソード';
 const emrakul='引き裂かれし永劫、エムラクール', zainama='DOKIDOKI・ザイナマ';
@@ -571,7 +603,7 @@ function setEvent(key,value){
     resetTurnProgress();
     if(key==='eventTurn')delete state.event.untapExceptions;
   }
-  if(['reachesPlayer','battleMode','battleAttacker','battleDefender','battleAttackerPower',
+  if(['reachesPlayer','battleMode','battleAttacker','battleDefender','battleAttackerPower','battleAttackerWins','battleDefenderWins',
     'battleDefenderPower','battleConfirmed','attackDeparture','eventTurn','eventStep'].includes(key)&&state.event[key]!==value){
     delete state.event.battleReplacements;
   }
@@ -651,6 +683,47 @@ function shieldCardOptions(items){
 function creatureOptions(player){
   return shieldCardOptions(entries().filter(row=>row.player===player&&row.zone==='バトルゾーン'&&
     row.item.card?.[2]?.endsWith('クリーチャー')&&!row.item.evolutionBaseOf).map(row=>row.item));
+}
+function blockOrderFields(player,optional){
+  const group=element('fieldset');
+  group.dataset.inputKey='blockOrder';
+  group.append(element('legend','使用する個体と解決順（上から順に解決）'));
+  const options=creatureOptions(player);
+  const order=state.event.blockOrder||[];
+  const update=rows=>{delete state.event.blockOrderConfirmed;setEvent('blockOrder',rows);renderEvent();refresh();};
+  order.forEach((choice,i)=>{
+    const row=element('div',undefined,'row');
+    const edit=(key,value)=>update(order.map((item,index)=>index===i?{...item,[key]:value}:item));
+    row.append(selectField('個体 '+(i+1),options,choice.id,value=>edit('id',value)),
+      selectField('能力 '+(i+1),[['blocker','ブロッカー'],['guardman','ガードマン']],choice.kind,value=>edit('kind',value)));
+    if(i>0)row.append(btn('上へ移動',()=>{
+      const moved=[...order];[moved[i-1],moved[i]]=[moved[i],moved[i-1]];update(moved);
+    }));
+    row.append(btn('削除',()=>update(order.filter((_,index)=>index!==i))));
+    group.append(row);
+  });
+  group.append(btn('個体を追加',()=>update([...order,{id:'',kind:'blocker'}])));
+  return [group,eventSelect('選んだ個体の能力を使い、指定順にタップと攻撃先の変更ができる','blockOrderConfirmed',
+    [...optional,['yes','確認済み']])];
+}
+function blockEligibilityFields(player){
+  const group=element('fieldset');
+  group.append(element('legend','能力を得た個体・ブロック強制・使用できない個体'));
+  for(const row of entries().filter(({player:side,zone,item})=>side===player&&zone==='バトルゾーン'&&
+      item.card?.[2]?.endsWith('クリーチャー')&&!item.evolutionBaseOf)){
+    const id=String(row.item.id);
+    for(const [key,label] of [['grantedBlockerRefs','ブロッカーを得ている'],['requiredBlockRefs','可能ならブロック必須'],
+      ['blockUnavailableRefs','この攻撃で能力を使えない']]){
+      const input=element('input');
+      input.type='checkbox'; input.checked=(state.event[key]||[]).includes(id);
+      input.onchange=()=>{
+        const ids=(state.event[key]||[]).filter(value=>value!==id);
+        setEvent(key,input.checked?[...ids,id]:ids);
+      };
+      group.append(field(name(row.item)+'［個体 '+id+'］ · '+label,input));
+    }
+  }
+  return group;
 }
 function shieldCostFields(key,label,hand,costs){
   const rows=state.event[key]||[];
@@ -996,7 +1069,7 @@ function renderEvent(){
         'reachesPlayer','shieldCount','breakCount','breakers','breakersConfirmed','selectedBreaker',
         'costMode','availableCount','attackDeparture','attackDepartureTiming','actor','alreadyCharged','chargeLimitModified',
         'battleMode','battleAttacker','battleDefender','battleAttackerPower','battleDefenderPower',
-        'battleConfirmed','battleReplacements','untapConfirmed','untapExceptions','turnTriggers','openingDraw',
+        'battleConfirmed','battleReplacements','battleAttackerWins','battleDefenderWins','untapConfirmed','untapExceptions','turnTriggers','openingDraw',
         'drawModified','effectDuration','expiryStage','stepReady','regularNextTurn','tapMode','tapTimingAllowed',
         'chargeRef','breakGroups','breakStage','breakSpecial','shieldOriginal','declarationsConfirmed','gameEndModified',
         'shieldBreakerRef','otherShieldReplacement','backPairs','sabakiPairs','sabakiConfirmed','shieldArrivals',
@@ -1004,7 +1077,9 @@ function renderEvent(){
         'blockerRef','blockPass','silentSkills','shieldSavers','shieldSaverOptions','recordShieldSelection',
         'ownEndTriggers','opponentEndTriggers','attackEffects','ninjaRef','ninjaWindowConfirmed','ninjaManaCount',
         'ninjaSummonConfirmed','ninjaReturnConfirmed','ninjaRefs','ninjaResolveRef','ninjaSkip','shieldMoveMode',
-        'guardmanRef','guardmanConfirmed','attackStopped','ownExtraTurns','opponentExtraTurns','turnEndConfirmed',
+        'guardmanRef','guardmanConfirmed','attackStopped','attackDefenseReady','attackUnblockable','printedUnblockableDisabled',
+        'blockOrder','blockOrderConfirmed','grantedBlockerRefs','requiredBlockRefs','blockUnavailableRefs',
+        'ownExtraTurns','opponentExtraTurns','turnEndConfirmed',
         'forcedAttackIds','forcedAttackUnavailable'])delete state.event[key];
       resetTurnProgress();
       renderEvent();
@@ -1117,6 +1192,10 @@ function renderEvent(){
         [...optional,['no','攻撃は続いている'],['yes','攻撃が中止された']]));
       fields.push(eventSelect(unblocked?'ブロックされなかった時の能力':kind==='attack_window'?'攻撃宣言に伴う処理と攻撃先':'ブロックに伴う処理と攻撃先',
         'attackWindowConfirmed',[...optional,['yes','両プレイヤーの処理が完了し、攻撃先の変更や攻撃の終了はない']]));
+      if(kind==='attack_window'&&state.attack?.defenseTriggers?.length)fields.push(
+        eventSelect('非ターン・プレイヤー側の使用宣言','attackDefenseReady',[...optional,['yes','宣言済み、または宣言なし']],value=>{
+          state.attack.defenseReady=value==='yes';refresh();
+        }));
       if(state.attack&&!unblocked)fields.push(btn('ニンジャ・ストライクを確認',()=>{
         state.event={...state.event,basicKind:'ninja_strike'};renderEvent();refresh();
       }));
@@ -1186,11 +1265,18 @@ function renderEvent(){
         eventSelect('このアンタップ状態の相手にも攻撃できる効果','canAttackUntapped',yesOrNo));
     }
     if(kind==='block'&&state.attack?.stage==='block'){
+      const player=otherPlayer(state.attack.turn);
       fields.push(eventSelect('ブロックまたは攻撃先の変更','blockPass',
-        [...optional,['yes','ブロックしない'],['no','ブロッカーを指定'],['guardman','ガードマンで攻撃先を変更']],()=>{
-          delete state.event.guardmanRef;delete state.event.guardmanConfirmed;renderEvent();refresh();
-        }));
-      if(state.event.blockPass==='guardman')fields.push(
+        [...optional,['yes','ブロックしない'],['no','ブロッカーを指定'],['guardman','ガードマンで攻撃先を変更'],
+          ['multiple','複数の個体から能力を使用']],()=>{
+          for(const key of ['guardmanRef','guardmanConfirmed','blockerRef','hasBlocker','combatProhibited',
+            'blockOrder','blockOrderConfirmed'])delete state.event[key];
+          renderEvent();refresh();
+        }),eventSelect('ブロックされない能力の適用','blockRestriction',[
+          ['','カード本文に従う'],['gained','別の効果によりブロックされない'],['disabled','本文のブロックされない能力は無効']
+        ]),blockEligibilityFields(player));
+      if(state.event.blockPass==='multiple')fields.push(...blockOrderFields(player,optional));
+      else if(state.event.blockPass==='guardman')fields.push(
         eventSelect('攻撃先を引き受けるガードマン','guardmanRef',creatureOptions(otherPlayer(state.attack.turn))),
         eventSelect('ガードマンの使用条件','guardmanConfirmed',[...optional,['yes','タップと攻撃先の変更が可能']]));
       else if(state.event.blockPass!=='yes')fields.push(
@@ -1248,7 +1334,8 @@ function renderEvent(){
           ['after_selection','シールド選択後、ブレイク前の効果の解決中']],renderEvent));
       if(departure==='attacker'&&state.event.attackDepartureTiming==='after_selection')fields.push(...shieldBreakFields(optional));
       if(!departure){
-        fields.push(eventSelect('攻撃が相手プレイヤーに届くか','reachesPlayer',
+        const recorded=state.attack?.stage==='result'?state.attack:null;
+        if(!recorded)fields.push(eventSelect('攻撃が相手プレイヤーに届くか','reachesPlayer',
           [...optional,['yes','相手プレイヤーに届く'],['no','クリーチャーを攻撃・ブロックされた・攻撃終了などで届かない']],renderEvent));
         if(state.event.reachesPlayer==='yes')fields.push(
           eventText('ダイレクトアタックステップに入った時点のシールドの個数','shieldCount','例：1（盤面で確認済みなら省略可）'),
@@ -1256,19 +1343,33 @@ function renderEvent(){
           eventSelect('ダイレクトアタックの勝敗を変更する効果','gameEndModified',
             [['','通常の勝敗条件'],['yes','変更する効果あり']]),...shieldBreakFields(optional));
         if(state.event.reachesPlayer==='no'){
-          fields.push(eventSelect('相手プレイヤーに届かない場合の処理','battleMode',[
+          if(!recorded)fields.push(eventSelect('相手プレイヤーに届かない場合の処理','battleMode',[
             ['','ブレイクしないことだけを確認'],['target','攻撃先のクリーチャーとバトル'],
             ['blocker','ブロックしたクリーチャーとバトル']
           ],renderEvent));
           if(state.event.battleMode){
             const turn=state.event.eventTurn||state.turn;
-            const creatures=entries().filter(row=>row.zone==='バトルゾーン'&&row.item.card?.[2]==='クリーチャー'&&!row.item.evolutionBaseOf);
+            const creatures=entries().filter(row=>row.zone==='バトルゾーン'&&row.item.card?.[2]?.endsWith('クリーチャー')&&!row.item.evolutionBaseOf);
             const candidates=own=>[...optional,...creatures.filter(row=>!players.includes(turn)||(row.player===turn)===own)
               .map(row=>[String(row.item.id),row.player+'の《'+name(row.item)+'》［個体 '+row.item.id+'］'])];
-            fields.push(eventSelect('攻撃クリーチャー','battleAttacker',candidates(true)),
-              eventSelect(state.event.battleMode==='blocker'?'ブロッカー':'バトル直前の攻撃先','battleDefender',candidates(false)),
+            if(recorded){
+              const canonical=attackResultFields(recorded);
+              const ids=Object.entries({battleAttacker:'攻撃クリーチャー',battleDefender:'バトル相手'});
+              for(const [key,label] of ids){
+                const row=findEntry(canonical[key]);
+                if(row)fields.push(element('p',label+' · 《'+name(row.item)+'》［個体 '+row.item.id+'］','muted'));
+              }
+              if(ids.some(([key])=>state.event[key]!==canonical[key]))fields.push(btn('確定した攻撃先を使う',()=>{
+                Object.assign(state.event,canonical);renderEvent();refresh();
+              }));
+            }else fields.push(eventSelect('攻撃クリーチャー','battleAttacker',candidates(true)),
+              eventSelect(state.event.battleMode==='blocker'?'ブロッカー':'バトル直前の攻撃先','battleDefender',candidates(false)));
+            const winOptions=[['','カード本文に従う'],['yes','適用される'],['no','適用されない']];
+            fields.push(
               eventText('攻撃クリーチャーのパワー','battleAttackerPower','例：2000（修正後）'),
               eventText('相手クリーチャーのパワー','battleDefenderPower','例：1000（修正後）'),
+              eventSelect('攻撃クリーチャーの「すべてのバトルに勝つ」効果','battleAttackerWins',winOptions),
+              eventSelect('相手クリーチャーの「すべてのバトルに勝つ」効果','battleDefenderWins',winOptions),
               eventSelect('攻撃・ブロックおよびバトル前の効果を解決済みで、未対応の特殊処理がない','battleConfirmed',
                 [...optional,['yes','確認済み']]));
           }
@@ -1464,6 +1565,7 @@ function eventData(){
         ?true:yesNo('alreadyCharged'),chargeLimitModified:yesNo('chargeLimitModified'),chargeRef:own('chargeRef'),
       battleMode:own('battleMode'),battleAttacker:own('battleAttacker'),battleDefender:own('battleDefender'),
       battleAttackerPower:count('battleAttackerPower'),battleDefenderPower:count('battleDefenderPower'),
+      battleAttackerWins:yesNo('battleAttackerWins'),battleDefenderWins:yesNo('battleDefenderWins'),
       battleConfirmed:yesNo('battleConfirmed'),battleReplacements:event.battleReplacements||{},
       untapConfirmed:yesNo('untapConfirmed'),untapApplied:event.untapApplied===true,untapExceptions:event.untapExceptions||[],
       turnTriggersConfirmed:yesNo('turnTriggersConfirmed'),turnTriggers:event.turnTriggers||[],
@@ -1485,7 +1587,12 @@ function eventData(){
       shieldArrivals:event.shieldArrivals||[],shieldSourceSelection:true,
       attackerRef:own('attackerRef'),attackTargetRef:own('attackTargetRef'),attackTargetProhibited:yesNo('attackTargetProhibited'),
       attackContext:state.attack||null,attackCompleted:event.attackCompleted||[],attackWindowConfirmed:yesNo('attackWindowConfirmed'),
+      attackDefenseReady:yesNo('attackDefenseReady'),
       blockerRef:own('blockerRef'),blockPass:yesNo('blockPass'),silentSkills:event.silentSkills||[],
+      attackUnblockable:event.blockRestriction==='gained',printedUnblockableDisabled:event.blockRestriction==='disabled',
+      blockOrder:event.blockOrder||[],blockOrderConfirmed:yesNo('blockOrderConfirmed'),
+      blockSelectionMode:own('blockPass'),grantedBlockerRefs:event.grantedBlockerRefs||[],
+      requiredBlockRefs:event.requiredBlockRefs||[],blockUnavailableRefs:event.blockUnavailableRefs||[],
       guardmanRef:own('guardmanRef'),guardmanConfirmed:yesNo('guardmanConfirmed'),attackStopped:yesNo('attackStopped'),
       shieldSavers:event.shieldSavers||{},
       recordShieldSelection:yesNo('recordShieldSelection'),ninjaRef:own('ninjaRef'),
@@ -1589,6 +1696,10 @@ function loadPreset(form){
     const card=byName.get(label);
     (state.board[player][zone]??=[]).push(card?{id:++serial,card,...flags}:{id:++serial,kind:'クリーチャー',label,...flags});
   }
+  if(form.presetEvolution){
+    const [top,base]=form.presetEvolution.map(label=>entries().find(row=>row.player===state.turn&&name(row.item)===label)?.item);
+    if(top&&base){top.stackConfirmed=true;base.evolutionBaseOf=String(top.id);base.stackPosition=1;}
+  }
   const event=form.event;state.event={type:event.type};
   if(event.type==='basic'||event.type==='guided_multiple'){
     state.event={...event};
@@ -1609,6 +1720,13 @@ function loadPreset(form){
       const row=entries().find(row=>row.player===otherPlayer(state.turn)&&row.zone==='バトルゾーン'&&name(row.item)===form.presetAttackTarget);
       if(row)state.attack.target=String(row.item.id);
     }
+    if(form.initialAttackTarget){
+      const row=entries().find(row=>row.player===otherPlayer(state.turn)&&row.zone==='バトルゾーン'&&name(row.item)===form.initialAttackTarget);
+      if(row)state.event.attackTargetRef=String(row.item.id);
+    }
+    if(form.presetBlockOrder)state.event.blockOrder=form.presetBlockOrder.flatMap(label=>
+      entries().filter(row=>row.player===otherPlayer(state.turn)&&row.zone==='バトルゾーン'&&name(row.item)===label)
+        .map(row=>({id:String(row.item.id),kind:'blocker'})));
     if(form.presetGuardman){
       const row=entries().find(row=>row.player===otherPlayer(state.turn)&&row.zone==='バトルゾーン'&&name(row.item)===form.presetGuardman);
       if(row)state.event.guardmanRef=String(row.item.id);
@@ -1769,5 +1887,5 @@ renderAll();
 <script src="./api-config.js"></script>
 <script src="./wisdom_web_assets/pending-history.js?v=aa58bc24"></script>
 <script src="./wisdom_web_assets/judge-client.js?v=6c7cd5a8"></script>
-<script src="./wisdom_web_assets/judge-controls.js?v=7d6529db"></script>
+<script src="./wisdom_web_assets/judge-controls.js?v=7b6b10e1"></script>
 </html>

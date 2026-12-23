@@ -32,6 +32,9 @@ function addPaymentContinuation(data, snapshot, revision, attackBattle = false) 
         delete item.gStrikeRestricted;
         delete item.ninjaReturn;
         delete item.pendingZone;
+        delete item.evolutionBaseOf;
+        delete item.stackPosition;
+        delete item.stackConfirmed;
         (state.board[card.player][card.zone] ??= []).push(item);
       }
       if (card.zone !== 'バトルゾーン') delete item.exShieldId;
@@ -213,6 +216,7 @@ function resumeAttack(){
     result:'attack_result',ending:'attack_finish',end_started:'attack_finish'}[attack?.stage];
   if(!kind)return;
   state.event={type:'basic',basicKind:kind,eventTurn:attack.turn,eventStep:'攻撃ステップ',attackCompleted:attack.completed||[]};
+  if(attack.defenseReady)state.event.attackDefenseReady='yes';
   if(attack.stage==='result')Object.assign(state.event,attackResultFields(attack));
   renderAll();
 }
@@ -245,9 +249,14 @@ function addAttackProgress(data,snapshot,revision){
     result:change.guardman?'ガードマンをタップしてバトルへ':change.blocker?'効果解決後のバトルへ':'ブロックせず攻撃の結果へ',
     shields_selected:'ブレイクするシールドを記録',ending:'攻撃終了の処理へ',
     end_started:'攻撃終了時の能力を待機させる',finished:'この攻撃の終了を確定'}[change.stage];
-  resolutionActions.append(btn(label,()=>{
+  resolutionActions.append(btn(change.tapOrder?'選んだ順にタップして最終攻撃先を確定':label,()=>{
     if(!turnChangeCurrent(snapshot,revision))return;
-    if(change.guardman){
+    if(change.tapOrder){
+      const rows=change.tapOrder.map(findEntry);
+      if(rows.some(row=>!row||row.zone!=='バトルゾーン'||row.item.tapped!==false))return;
+      for(const row of rows)row.item.tapped=true;
+      if(change.target)state.attack.target=change.target;
+    }else if(change.guardman){
       const row=findEntry(change.guardman);
       if(!row||row.zone!=='バトルゾーン'||row.item.tapped!==false)return;
       row.item.tapped=true;
@@ -264,9 +273,11 @@ function addAttackProgress(data,snapshot,revision){
       state.attack={...state.attack,stage:'block'};
       state.event={type:'basic',basicKind:'block',eventTurn:state.attack.turn,eventStep:'攻撃ステップ'};
     }else if(change.stage==='blocked'){
-      const row=findEntry(change.blocker);
-      if(!row||row.zone!=='バトルゾーン'||row.item.tapped!==false)return;
-      row.item.tapped=true;
+      if(!change.tapOrder){
+        const row=findEntry(change.blocker);
+        if(!row||row.zone!=='バトルゾーン'||row.item.tapped!==false)return;
+        row.item.tapped=true;
+      }
       state.attack={...state.attack,stage:'blocked',blocker:change.blocker,windowTriggers:change.triggers,completed:[]};
       resumeAttack();
     }else if(change.stage==='unblocked'){
@@ -339,7 +350,7 @@ function addNinjaProgress(change,snapshot,revision){
       row.item.ninjaReturn=true;
       row.item.ninjaReturnPlayer=change.player;
       (board['バトルゾーン']??=[]).push(row.item);
-      if(attack.stage==='declared')(attack.triggers??=[]).push(...change.triggers);
+      if(attack.stage==='declared')(attack.defenseTriggers??=[]).push(...change.triggers);
       else (attack.windowTriggers??=[]).push(...change.triggers.map(label=>({player:row.player,label})));
     }
     resumeAttack();
@@ -1011,6 +1022,12 @@ function addBattleControls(item, targets) {
     box.append(input);
     return input;
   });
+  const winConditions = ['出たクリーチャー', '相手クリーチャー'].map(label => {
+    const select=document.createElement('select');
+    select.append(new Option('カード本文に従う',''),new Option('適用される','yes'),new Option('適用されない','no'));
+    box.append(field(label+'の「すべてのバトルに勝つ」効果',select));
+    return select;
+  });
   const rule = document.createElement('label');
   const standard = document.createElement('input');
   standard.type = 'checkbox';
@@ -1023,7 +1040,9 @@ function addBattleControls(item, targets) {
       powers.every(input => Number.isInteger(input.valueAsNumber) && input.valueAsNumber > 0));
   };
   run.onclick = () => requestRuling(item.abilityId, { target: target.value,
-    sourcePower: powers[0].valueAsNumber, targetPower: powers[1].valueAsNumber, standard: standard.checked });
+    sourcePower: powers[0].valueAsNumber, targetPower: powers[1].valueAsNumber, standard: standard.checked,
+    sourceWins:winConditions[0].value?winConditions[0].value==='yes':null,
+    targetWins:winConditions[1].value?winConditions[1].value==='yes':null });
   const skip = document.createElement('button');
   skip.textContent = 'バトルしない';
   skip.onclick = () => requestRuling(item.abilityId, {skip: true});
