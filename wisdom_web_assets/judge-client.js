@@ -371,7 +371,7 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
     if (data.game_result || data.shield_break_change) addAttackOutcomeControls(data, formSnapshot, revision);
     if (data.attack_change || data.attack_choices) addAttackProgress(data, formSnapshot, revision);
     if (data.pre_break_choice) addPreBreakControls(data.pre_break_choice, formSnapshot, revision);
-    if (data.seal_choices) addSealControls(data.seal_choices, formSnapshot, revision);
+    if (data.seal_choices||data.seal_checked) addSealControls(data, formSnapshot, revision);
     if(data.ninja_change)addNinjaProgress(data.ninja_change,formSnapshot,revision);
     if(payload.event.breakStage==='done'&&state.attack?.stage==='result'){
       resolutionActions.append(btn('攻撃終了の処理へ',()=>enterAttackEnd(formSnapshot,revision)));
@@ -380,7 +380,7 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
     const zoneChanged = data.zone_log?.some(entry=>
       entry.drawn || entry.discarded_cards?.length || entry.recovered_cards?.length || entry.mana_cards?.length);
     const battleMovedCards = data.battle_log?.some(battle=>
-      battle.ex_life?.length || battle.omega_returns?.length || battle.mana_moves?.length || battle.grave_moves?.length);
+      battle.ex_life?.length || battle.escape_moves?.length || battle.omega_returns?.length || battle.mana_moves?.length || battle.grave_moves?.length);
     const manualMovedCards = data.manual_log?.some(entry=>entry.moves.length);
     if (typeof resetRecordedEntries === 'function' && !data.pending_abilities?.length &&
         !data.resolution_progress && (zoneChanged || battleMovedCards || manualMovedCards)) {

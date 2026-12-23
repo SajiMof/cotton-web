@@ -175,7 +175,13 @@ const basicPresets=[
   ['B67','カンテ＝ランタンの能力でバトル前に相手が破壊される',{basicKind:'attack_result',battleMode:'target',reachesPlayer:'no',
     battleAttackerPower:'3000',battleDefenderPower:'2000',battleConfirmed:'yes'}],
   ['B68','火のコマンドが出て対応する封印を1枚外す',{type:'enter',player:'自分',card:'轟速 ザ・レッド',method:'召喚',
-    origin_zone:'手札',source_resolved:true,other_pending:false}]
+    origin_zone:'手札',source_resolved:true,other_pending:false}],
+  ['B69','EXライフの置換後もパワー0のため再び破壊',{basicKind:'attack_result',battleMode:'target',reachesPlayer:'no',
+    battleAttackerPower:'1000',battleDefenderPower:'3000',battleConfirmed:'yes'}],
+  ['B70','エスケープでZラッシュを解放しパワーを再判定',{basicKind:'attack_result',battleMode:'target',reachesPlayer:'no',
+    battleAttackerPower:'1000',battleDefenderPower:'3000',battleConfirmed:'yes'}],
+  ['B71','FORBIDDEN STARで召喚成立後に登場が置換された',{type:'enter',player:'自分',card:'終断Δ ドルハカバ',method:'召喚',
+    origin_zone:'墓地',source_resolved:true,other_pending:false,summonOutcome:'succeeded',entryOutcome:'redirected'}]
 ].map(([id,label,event])=>({id,label,event:{type:'basic',...event}}));
 Object.assign(basicPresets.find(form=>form.id==='B21'),{
   shieldCountsConfirmed:{相手:true},
@@ -294,7 +300,17 @@ for(const [id,extra] of [
     {player:'相手',zone:'バトルゾーン',card:'アクア・ハルカス',tapped:true}]}],
   ['B68',{step:'メインステップ',question:'この登場で封印と待機中の能力をどの順番で処理しますか？',board:[
     {zone:'バトルゾーン',card:'凶戦士ブレイズ・クロー',tapped:true,sealCount:2},
-    {zone:'バトルゾーン',card:'アクア・ハルカス',tapped:false,sealCount:1}]}]
+    {zone:'バトルゾーン',card:'アクア・ハルカス',tapped:false,sealCount:1}]}],
+  ['B69',{presetExLife:'凶忍連結 ヒドラサマル',board:[{zone:'バトルゾーン',card:'カンテ＝ランタン',tapped:true},
+    {player:'相手',zone:'バトルゾーン',card:'凶忍連結 ヒドラサマル',tapped:true},
+    {player:'相手',zone:'シールドゾーン',card:'青銅の鎧',faceUp:false,shieldGroup:'example'}]}],
+  ['B70',{board:[{zone:'バトルゾーン',card:'カンテ＝ランタン',tapped:true},
+    {player:'相手',zone:'バトルゾーン',card:'鬼核アトム・ジャオウガ',tapped:true},
+    {player:'相手',zone:'バトルゾーン',card:'剣轟の団長 ドギラゴン王道',tapped:false},
+    {player:'相手',zone:'シールドゾーン',card:'青銅の鎧',faceUp:false,shieldGroup:'example'}]}],
+  ['B71',{step:'メインステップ',question:'召喚が成立し、登場が置換された場合に封印を外せますか？',board:[
+    {zone:'バトルゾーン',card:'FORBIDDEN STAR ～世界最後の日～'},
+    {zone:'バトルゾーン',card:'アクア・ハルカス',tapped:false,sealCount:2}]}]
 ])Object.assign(basicPresets.find(form=>form.id===id),{turn_owner:'自分',step:'攻撃ステップ',...extra});
 const claiash='頂上電融 クライアッシュ“覇星” ’22', skySword='逆転の剣スカイソード';
 const emrakul='引き裂かれし永劫、エムラクール', zainama='DOKIDOKI・ザイナマ';
@@ -513,6 +529,7 @@ function renderBoard(){
         details.append(element('summary',shieldLabel+(i+1)+'. '+cardLabel(item)+(['マナゾーン','バトルゾーン'].includes(zone)&&item.tapped?'（タップ済み）':'')+
         (zone==='バトルゾーン'&&item.evolutionBaseOf?'（進化元）':'')+
         (zone==='バトルゾーン'&&item.sealCount?'（封印 '+item.sealCount+'枚）':'')+
+        (zone==='バトルゾーン'&&item.zRushActive?'（Zラッシュ解放中）':'')+
         (zone==='バトルゾーン'&&item.gStrikeRestricted?'（このターン攻撃不可）':'')+
         (item.pendingZone?'（保留状態）':'')));
         const menu=element('div',undefined,'menu');
@@ -634,7 +651,8 @@ function renderBoard(){
   }));
 }
 function setEvent(key,value){
-  if(['enteredCard','actor','originZone'].includes(key)&&state.event[key]!==value)delete state.event.sealRemovalApplied;
+  if(['enteredCard','actor','originZone','method','summonOutcome','entryOutcome'].includes(key)&&state.event[key]!==value)
+    delete state.event.sealRemovalApplied;
   if((key==='eventTurn'||key==='eventStep')&&state.event[key]!==value){
     resetTurnProgress();
     if(key==='eventTurn')delete state.event.untapExceptions;
@@ -1068,13 +1086,26 @@ function renderEvent(){
     fields.push(group);
   } else if(type==='enter'){
     fields=[eventSelect('出したプレイヤー','actor',[...optional,...players],renderEvent),eventCard('出たカード','enteredCard'),
-      eventSelect('出した方法','method',[...optional,'S・トリガー','S・バック','召喚','別の効果','その他']),
+      eventSelect('出した方法','method',[...optional,'S・トリガー','S・バック','召喚','侵略ZERO','別の効果','その他']),
       eventSelect('出た元のゾーン','originZone',[...optional,...zones]),
+      eventSelect('召喚自体の結果','summonOutcome',
+        [['','登場結果から判定'],['succeeded','召喚は成立'],['failed','召喚は不成立']]),
+      eventSelect('実際の登場結果','entryOutcome',
+        [['','バトルゾーンに出た'],['redirected','登場が別の処理に置き換わった'],['not_entered','出なかった']]),
       eventSelect('マナをタップしたか','mana',[...optional,['yes','した'],['no','していない']]),
       eventSelect('このカードを出した元の処理（召喚・呪文・能力など）','resolved',[...optional,['yes','完了'],['no','処理中']]),
       eventSelect('他に待機中の効果','pending',[...optional,['yes','あり'],['no','なし']])];
     if(exLifeCards.has(state.event.enteredCard?.[0]))
       fields.push(eventSelect('出たカードのEXライフのシールド','enteredExShield',exLifeShieldOptions(state.event.actor)));
+    if(players.includes(state.event.actor)&&entries().some(row=>row.player===state.event.actor&&row.zone==='バトルゾーン'&&
+        name(row.item).includes('FORBIDDEN STAR'))){
+      const used=eventSelect('FORBIDDEN STARのこのターンの封印解除','forbiddenSealUsed',
+        [['','解除の記録なし'],['yes','既に1枚解除した']]);
+      if(state.forbiddenSealUsed?.[state.event.actor]){
+        used.querySelector('select').value='yes';used.querySelector('select').disabled=true;
+      }
+      fields.push(used);
+    }
   } else if(type==='deck'){
     fields=[eventCard('公開・実行の原因カード','causeCard'),eventText('公開した枚数','revealed','例：5'),
       eventCard('実行カード 1','one'),eventCard('実行カード 2','two'),
@@ -1529,7 +1560,7 @@ function cardData(item){
     ...(item.shieldGroup == null?{}:{shieldGroup:item.shieldGroup}),...(item.shieldPending?{shieldPending:true}:{}),
     ...(fortified(item)?{shieldFortified:true}:{}),...(item.gStrikeRestricted?{gStrikeRestricted:true}:{}),
     ...(item.pendingZone?{pendingZone:true}:{}),...(item.ninjaReturn?{ninjaReturn:true,ninjaReturnPlayer:item.ninjaReturnPlayer}:{}),
-    ...(item.sealCount?{sealCount:item.sealCount}:{})};
+    ...(item.sealCount?{sealCount:item.sealCount}:{}),...(item.zRushActive?{zRushActive:true}:{})};
   if(!item.card)return {entryId:item.id,kind:item.kind,label:name(item),...shield,
     ...(item.tapped == null?{}:{tapped:item.tapped})};
   const [officialName,,type,printingId,faceIndex,sourceUrl,faceName]=item.card;
@@ -1588,6 +1619,8 @@ function eventData(){
       backShieldId:own('backShieldRef'),backConfirmed:yesNo('backConfirmed')});
   }else if(event.type==='enter'){
     Object.assign(base,{player:own('actor'),card:catalogCard('enteredCard'),method:own('method'),...(own('originZone')?{originZone:own('originZone')}:{ }),manaTapped:yesNo('mana'),sourceResolved:yesNo('resolved'),otherPending:yesNo('pending')});
+    base.summonOutcome=own('summonOutcome');
+    base.entryOutcome=own('entryOutcome');
     if(base.card&&event.enteredId!=null)base.card.entryId=event.enteredId;
     if(base.card&&event.enteredExShield&&exLifeCards.has(base.card.name))base.card.exShieldId=event.enteredExShield;
     if(event.summonDiscardId!=null)base.summonDiscardId=event.summonDiscardId;
@@ -1704,7 +1737,9 @@ function refresh(){
     board:players.map(player=>({player,zones:Object.entries(state.board[player]).map(([zone,items])=>({
       zone,cards:items.map(item=>cardData(zone==='シールドゾーン'?{...item,shieldGroup:shieldGroup(item)}:item)),
       ...(zone==='シールドゾーン'&&state.shieldCountsConfirmed?.[player]?{shieldCountsConfirmed:true}:{})}))})),
-    event,description:state.notes.trim(),question,missingFields:missing};
+    event,description:state.notes.trim(),question,missingFields:missing,forbiddenSealUsed:{
+      ...state.forbiddenSealUsed,...(state.event.forbiddenSealUsed==='yes'&&players.includes(event.player)?{[event.player]:true}:{})
+    }};
   if(!data.question&&!guided&&event.type!=='tap_replacement')requireInput('question','聞きたいこと');
   const unknownNames=[...data.description.matchAll(/《([^》]+)》/gu)].map(match=>match[1]).filter(name=>!byName.has(name));
   for(const name of new Set(unknownNames))requireInput('notes','正式名称を確認：'+name);
@@ -1752,6 +1787,11 @@ function loadPreset(form){
   if(form.presetEvolution){
     const [top,base]=form.presetEvolution.map(label=>entries().find(row=>row.player===state.turn&&name(row.item)===label)?.item);
     if(top&&base){top.stackConfirmed=true;base.evolutionBaseOf=String(top.id);base.stackPosition=1;}
+  }
+  if(form.presetExLife){
+    const row=entries().find(row=>row.zone==='バトルゾーン'&&name(row.item)===form.presetExLife);
+    const shield=row&&state.board[row.player]['シールドゾーン']?.[0];
+    if(shield)row.item.exShieldId=String(shield.id);
   }
   const event=form.event;state.event={type:event.type};
   if(event.type==='basic'||event.type==='guided_multiple'){
@@ -1849,6 +1889,7 @@ function loadPreset(form){
       spellTargetOwner:target?.player||'',standardPayment:'yes',executionConfirmed:'yes',spellConfirmed:'yes'});
   }else if(event.type==='enter'){
     Object.assign(state.event,{actor:event.player,enteredCard:byName.get(event.card),method:event.method,
+      summonOutcome:event.summonOutcome,entryOutcome:event.entryOutcome,
       originZone:event.origin_zone,mana:event.mana_tapped===false?'no':event.mana_tapped===true?'yes':'',
       resolved:event.source_resolved?'yes':'',pending:event.other_pending===false?'no':''});
   }else{
@@ -1868,6 +1909,7 @@ function renderAll(){
         delete state.event.untapExceptions;
       }
       state.turn=owner;
+      delete state.forbiddenSealUsed;
       delete state.attackedIds;
       delete state.turnEndWindow;
       delete state.openingDraw;
@@ -1943,6 +1985,6 @@ renderAll();
 </script>
 <script src="./api-config.js"></script>
 <script src="./wisdom_web_assets/pending-history.js?v=aa58bc24"></script>
-<script src="./wisdom_web_assets/judge-client.js?v=af922c3a"></script>
-<script src="./wisdom_web_assets/judge-controls.js?v=a1ff51c5"></script>
+<script src="./wisdom_web_assets/judge-client.js?v=a25be136"></script>
+<script src="./wisdom_web_assets/judge-controls.js?v=f51a9e37"></script>
 </html>

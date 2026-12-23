@@ -39,6 +39,8 @@ function addPaymentContinuation(data, snapshot, revision, attackBattle = false) 
       }
       if (card.zone !== 'バトルゾーン') delete item.exShieldId;
       else if (card.exShieldId === 'none') item.exShieldId = 'none';
+      if (card.zone !== 'バトルゾーン') delete item.zRushActive;
+      else if (card.zRushActive) item.zRushActive = true;
       if (typeof card.tapped==='boolean') item.tapped=card.tapped;
     }
     state.initialZoneCounts = data.zone_counts || {};
@@ -114,7 +116,7 @@ function addTurnControls(data, snapshot, revision) {
       const item=row.item, origin=state.board[player][zone];
       origin.splice(origin.indexOf(item),1);
       for(const key of ['pendingZone','ninjaReturn','gStrikeRestricted','tapped','faceUp','shieldGroup','shieldPending',
-        'shieldFortified','evolutionBaseOf','stackPosition','exShieldId'])delete item[key];
+        'shieldFortified','evolutionBaseOf','stackPosition','exShieldId','zRushActive'])delete item[key];
       (state.board[owner][destination]??=[]).push(item);
       if(zone==='手札'&&Object.hasOwn(state.initialHandCounts||{},player))state.initialHandCounts[player]--;
       if(zone==='シールドゾーン')delete state.shieldCountsConfirmed?.[player];
@@ -126,7 +128,11 @@ function addTurnControls(data, snapshot, revision) {
       delete state.attack;
       delete state.attackedIds;
       delete state.turnEndWindow;
-      for(const {item} of entries())delete item.gStrikeRestricted;
+      delete state.forbiddenSealUsed;
+      for(const {item,player} of entries()){
+        delete item.gStrikeRestricted;
+        if(player===turn)delete item.zRushActive;
+      }
     }
     const opening = step === 'ターン開始時' ? 'later' : state.event.openingDraw || state.openingDraw;
     state.openingDraw = opening;
@@ -349,8 +355,14 @@ function addPreBreakControls(choice,snapshot,revision){
   }));
 }
 
-function addSealControls(choices,snapshot,revision){
-  for(const choice of choices)resolutionActions.append(btn('《'+choice.name+'》の封印を1枚外す',()=>{
+function addSealControls(data,snapshot,revision){
+  if(data.seal_checked&&(!state.event.entryOutcome||state.event.entryOutcome==='entered')){
+    resolutionActions.append(btn('封印の判定を記録して登場時の能力へ',()=>{
+      if(!turnChangeCurrent(snapshot,revision))return;
+      state.event.sealRemovalApplied=true;renderAll();requestRuling();
+    }));
+  }
+  for(const choice of data.seal_choices||[])resolutionActions.append(btn('《'+choice.name+'》の封印を1枚外す',()=>{
     if(!turnChangeCurrent(snapshot,revision))return;
     choose('墓地に置いた封印のカードを登録',item=>{
       if(!turnChangeCurrent(snapshot,revision))return;
@@ -359,6 +371,7 @@ function addSealControls(choices,snapshot,revision){
       row.item.sealCount=choice.remaining;
       (state.board[choice.owner]['墓地']??=[]).push({...item,id:++serial});
       state.event.sealRemovalApplied=true;
+      if(choice.forbidden)(state.forbiddenSealUsed??={})[choice.owner]=true;
       renderAll();
       requestRuling();
     },true);
