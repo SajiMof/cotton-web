@@ -64,6 +64,41 @@ function turnChangeCurrent(snapshot, revision){
   return false;
 }
 function addTurnControls(data, snapshot, revision) {
+  const end = data.turn_end_change;
+  if(end)resolutionActions.append(btn({
+    turn:'ターン終了時の待機能力を記録',opponent:'非ターン・プレイヤーの使用宣言へ',done:'ターン終了時の能力の処理を完了'
+  }[end.phase],()=>{
+    if(!turnChangeCurrent(snapshot,revision))return;
+    const window=state.turnEndWindow??={rows:[],completed:[]};
+    window.phase=end.phase;
+    if(end.rows)window.rows=end.rows;
+    if(end.phase==='opponent')window.opponentAt=window.completed.length;
+    if(end.phase==='done')for(const {item} of entries())delete item.gStrikeRestricted;
+    delete state.event.turnEndConfirmed;
+    renderAll();
+    if(end.phase==='done')requestRuling();
+    else {resolutionActions.replaceChildren();answer.textContent='このタイミングの待機能力と使用宣言を確認してください。';}
+  }));
+  for(const choice of data.turn_end_choices||[])resolutionActions.append(btn(choice.label+' の解決を記録',()=>{
+    if(!turnChangeCurrent(snapshot,revision))return;
+    if(choice.ninja){
+      const {id,owner}=choice.ninja, row=findEntry(id);
+      if(row?.zone==='バトルゾーン'&&row.item.ninjaReturn){
+        if(entries().some(entry=>entry.item.evolutionBaseOf===id)){
+          answer.textContent='進化元を含むシノビの移動を個別に確認してください。';return;
+        }
+        if(!confirm('山札の下への移動を妨げる効果や置換がないことを確認してください。'))return;
+        state.board[row.player]['バトルゾーン'].splice(state.board[row.player]['バトルゾーン'].indexOf(row.item),1);
+        for(const key of ['ninjaReturn','ninjaReturnPlayer','tapped','gStrikeRestricted','exShieldId','stackConfirmed'])delete row.item[key];
+        (state.board[owner]['山札']??=[]).push(row.item);
+        if(state.initialZoneCounts?.[owner]?.山札!=null)state.initialZoneCounts[owner].山札++;
+      }
+    }
+    state.turnEndWindow.completed.push(choice.id);
+    delete state.event.turnEndConfirmed;
+    renderAll();
+    requestRuling();
+  }));
   if (data.step_change) resolutionActions.append(btn(data.step_change.step+'へ進む', () => {
     if (!turnChangeCurrent(snapshot, revision)) return;
     const {turn,step} = data.step_change;
@@ -86,6 +121,8 @@ function addTurnControls(data, snapshot, revision) {
     if (state.turn !== turn || step === 'ターン開始時') delete state.chargedTurn;
     if(step==='ターン開始時'){
       delete state.attack;
+      delete state.attackedIds;
+      delete state.turnEndWindow;
       for(const {item} of entries())delete item.gStrikeRestricted;
     }
     const opening = step === 'ターン開始時' ? 'later' : state.event.openingDraw || state.openingDraw;
@@ -172,10 +209,17 @@ function finishGame(result) {
 }
 function resumeAttack(){
   const attack=state.attack;
-  const kind={declared:'attack_window',blocked:'block_window',unblocked:'block_window',ending:'attack_finish',end_started:'attack_finish'}[attack?.stage];
+  const kind={declared:'attack_window',block:'block',blocked:'block_window',unblocked:'block_window',
+    result:'attack_result',ending:'attack_finish',end_started:'attack_finish'}[attack?.stage];
   if(!kind)return;
   state.event={type:'basic',basicKind:kind,eventTurn:attack.turn,eventStep:'攻撃ステップ',attackCompleted:attack.completed||[]};
+  if(attack.stage==='result')Object.assign(state.event,attackResultFields(attack));
   renderAll();
+}
+function attackResultFields({attacker,target,blocker}){
+  const defender=blocker||target;
+  return {reachesPlayer:defender==='player'?'yes':'no',shieldBreakerRef:attacker,
+    ...(defender==='player'?{}:{battleMode:blocker?'blocker':'target',battleAttacker:attacker,battleDefender:defender})};
 }
 function enterAttackEnd(snapshot,revision){
   if(!turnChangeCurrent(snapshot,revision)||!state.attack)return;
@@ -213,6 +257,7 @@ function addAttackProgress(data,snapshot,revision){
       const row=findEntry(change.attacker);
       if(!row||row.zone!=='バトルゾーン'||row.item.tapped!==false)return;
       row.item.tapped=true;
+      if(!(state.attackedIds??=[]).includes(change.attacker))state.attackedIds.push(change.attacker);
       state.attack=change;
       state.event={type:'basic',basicKind:'attack_window',eventTurn:change.turn,eventStep:'攻撃ステップ'};
     }else if(change.stage==='block'){
@@ -251,11 +296,7 @@ function addAttackProgress(data,snapshot,revision){
       return;
     }else if(change.stage==='result'){
       state.attack={...state.attack,stage:'result',blocker:change.blocker};
-      const {attacker,target,turn}=state.attack;
-      const defender=change.blocker||target;
-      state.event={type:'basic',basicKind:'attack_result',eventTurn:turn,eventStep:'攻撃ステップ',
-        reachesPlayer:defender==='player'?'yes':'no',shieldBreakerRef:attacker,
-        ...(defender==='player'?{}:{battleMode:change.blocker?'blocker':'target',battleAttacker:attacker,battleDefender:defender})};
+      resumeAttack();
     }
     resolutionActions.replaceChildren();
     renderAll();
@@ -296,6 +337,7 @@ function addNinjaProgress(change,snapshot,revision){
       if(Object.hasOwn(state.initialHandCounts||{},row.player))state.initialHandCounts[row.player]--;
       row.item.tapped=false;
       row.item.ninjaReturn=true;
+      row.item.ninjaReturnPlayer=change.player;
       (board['バトルゾーン']??=[]).push(row.item);
       if(attack.stage==='declared')(attack.triggers??=[]).push(...change.triggers);
       else (attack.windowTriggers??=[]).push(...change.triggers.map(label=>({player:row.player,label})));
@@ -459,12 +501,16 @@ function addBoardChange(data, snapshot, revision) {
     if (change.backShieldId && (!backShield||backShield.zone!=='シールドゾーン'||backShield.player!==change.player)) return;
     const spent = change.discardId ? findEntry(change.discardId) : null;
     const source = execution ? findEntry(execution.id) : null;
+    const evolutionBase = execution?.evolutionBase ? findEntry(execution.evolutionBase) : null;
     const target = execution?.target ? findEntry(execution.target) : null;
     const mass = (execution?.movements || []).map(item=>({...item,row:findEntry(item.id)}));
     const rebuilt = (execution?.rebuilt || []).map(item=>({...item,base:findEntry(item.id),top:findEntry(item.topId),
       underRows:item.under.map(findEntry)}));
     if (change.discardId && (!spent || spent.zone !== '手札' || spent.player !== change.player)) return;
     if (execution && (!source || source.zone !== '手札' || source.player !== execution.player)) return;
+    if (execution?.evolutionBase && (!evolutionBase || evolutionBase.zone!=='バトルゾーン' ||
+        evolutionBase.player!==execution.player || evolutionBase.item.evolutionBaseOf ||
+        evolutionBase.item.tapped!==execution.tapped)) return;
     if (execution?.target && (!target || target.player !== execution.targetPlayer || target.zone !== 'バトルゾーン')) return;
     if (mass.some(item=>!item.row || item.row.zone !== (item.origin || 'バトルゾーン') ||
       item.row.player !== item.player || !state.board[item.owner] ||
@@ -528,6 +574,22 @@ function addBoardChange(data, snapshot, revision) {
     if (execution?.kind === 'summon') {
       const time = {eventTurn:state.event.eventTurn, eventStep:state.event.eventStep};
       move(source, execution.player, 'バトルゾーン');
+      if(evolutionBase){
+        const {item:base}=evolutionBase, {item:top}=source;
+        const baseId=String(base.id), topId=String(top.id);
+        const stack=entries().filter(row=>row.item.evolutionBaseOf===baseId);
+        for(const {item} of stack){
+          item.evolutionBaseOf=topId;
+          item.stackPosition++;
+        }
+        base.evolutionBaseOf=topId;
+        base.stackPosition=1;
+        top.stackConfirmed=true;
+        top.tapped=execution.tapped;
+        if(base.gStrikeRestricted)top.gStrikeRestricted=true;
+        delete base.gStrikeRestricted;
+        state.attackedIds=(state.attackedIds||[]).map(id=>id===baseId?topId:id);
+      }
       state.event = {...time, type:'enter', actor:execution.player, enteredCard:source.item.card,
         enteredId:source.item.id, originZone:'手札',
         method:['S・トリガー','S・バック'].includes(execution.route)?execution.route:'召喚',

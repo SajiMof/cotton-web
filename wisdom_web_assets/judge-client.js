@@ -289,6 +289,10 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
           addBattleControls(item, data.battle_choices[item.abilityId]);
           continue;
         }
+        if (item.slayerTarget) {
+          resolutionActions.append(btn('《'+item.name+'》のスレイヤーを解決',()=>requestRuling(item.abilityId)));
+          continue;
+        }
         const manual = data.manual_choices?.[item.abilityId];
         if (manual?.graveCast) {
           addManualControls(item, manual);
@@ -347,9 +351,10 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
       .map(([player, total]) => '\n' + player + 'の手札の総枚数：' + total + '枚').join('');
     const otherCounts = Object.entries(data.zone_counts || {}).flatMap(([player, zones]) =>
       Object.entries(zones).map(([zone, count]) => '\n' + player + 'の' + zone + '：' + count + '枚')).join('');
-    const manualLog = data.manual_log?.length ? '\n\n手動解決の記録' +
+    const manualLog = data.manual_log?.length ? '\n\n能力の解決記録' +
       data.manual_log.map(item => '\n《' + item.name + '》' +
         (item.cast === true ? '：《' + item.spell + '》を墓地から唱えた' : item.cast === false ? '：唱えなかった' : '') +
+        (item.note ? '\n'+item.note : '') +
         item.moves.map(move => '\n《' + move.name + '》 ' + (move.from_player ? move.from_player + 'の' : '') + move.from +
           ' → ' + (move.to_player ? move.to_player + 'の' : '') + move.to).join('')).join('') +
       '\n現在の状態（記録分）' + data.zone_state.map(card =>
@@ -361,7 +366,8 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
       .replace(/https?:\/\/[A-Za-z0-9._~:/?#@!$&%+,;=*-]+/gi, '').trim();
     answer.textContent = body + pending + battles + grLog + zoneLog + manaLog + handCounts + otherCounts + manualLog;
     appendCitations(data.citations ?? legacyCitations(data));
-    if (data.untap_change || data.turn_draw_change || data.turn_trigger_choices || data.step_change) addTurnControls(data, formSnapshot, revision);
+    if (data.untap_change || data.turn_draw_change || data.turn_trigger_choices || data.step_change ||
+        data.turn_end_change || data.turn_end_choices) addTurnControls(data, formSnapshot, revision);
     if (data.game_result || data.shield_break_change) addAttackOutcomeControls(data, formSnapshot, revision);
     if (data.attack_change || data.attack_choices) addAttackProgress(data, formSnapshot, revision);
     if(data.ninja_change)addNinjaProgress(data.ninja_change,formSnapshot,revision);
