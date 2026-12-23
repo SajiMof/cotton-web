@@ -92,6 +92,15 @@ function addTurnControls(data, snapshot, revision) {
     state.openingDraw = opening;
     state.turn = turn;
     state.step = step;
+    if(Object.hasOwn(data.step_change,'extraTurnQueue')){
+      if(data.step_change.extraTurnQueue===null){
+        delete state.extraTurnQueue;
+        delete state.regularTurnAfterExtras;
+      }else{
+        state.extraTurnQueue=data.step_change.extraTurnQueue;
+        state.regularTurnAfterExtras=data.step_change.regularTurnAfterExtras;
+      }
+    }
     const next = {
       ターン開始時:{basicKind:'turn_start'},
       ドローステップ:{basicKind:'turn_draw',openingDraw:'later'},
@@ -163,7 +172,7 @@ function finishGame(result) {
 }
 function resumeAttack(){
   const attack=state.attack;
-  const kind={declared:'attack_window',blocked:'block_window',ending:'attack_finish',end_started:'attack_finish'}[attack?.stage];
+  const kind={declared:'attack_window',blocked:'block_window',unblocked:'block_window',ending:'attack_finish',end_started:'attack_finish'}[attack?.stage];
   if(!kind)return;
   state.event={type:'basic',basicKind:kind,eventTurn:attack.turn,eventStep:'攻撃ステップ',attackCompleted:attack.completed||[]};
   renderAll();
@@ -180,6 +189,7 @@ function addAttackProgress(data,snapshot,revision){
       if(!turnChangeCurrent(snapshot,revision))return;
       state.attack.completed=[...(state.event.attackCompleted||[]),choice.id];
       setEvent('attackCompleted',state.attack.completed);
+      if(state.attack.stage==='unblocked')renderEvent();
       requestRuling();
     }));
   }
@@ -187,11 +197,18 @@ function addAttackProgress(data,snapshot,revision){
   if(!change)return;
   const label={declared:'攻撃を確定して攻撃クリーチャーをタップ',block:'ブロックの指定へ進む',
     blocked:'ブロックを確定してブロッカーをタップ',
-    result:change.blocker?'効果解決後のバトルへ':'ブロックせず攻撃の結果へ',
+    unblocked:change.guardman?'ガードマンをタップして能力の処理へ':'ブロックされなかった時の能力へ',
+    result:change.guardman?'ガードマンをタップしてバトルへ':change.blocker?'効果解決後のバトルへ':'ブロックせず攻撃の結果へ',
     shields_selected:'ブレイクするシールドを記録',ending:'攻撃終了の処理へ',
     end_started:'攻撃終了時の能力を待機させる',finished:'この攻撃の終了を確定'}[change.stage];
   resolutionActions.append(btn(label,()=>{
     if(!turnChangeCurrent(snapshot,revision))return;
+    if(change.guardman){
+      const row=findEntry(change.guardman);
+      if(!row||row.zone!=='バトルゾーン'||row.item.tapped!==false)return;
+      row.item.tapped=true;
+      state.attack.target=change.target;
+    }
     if(change.stage==='declared'){
       const row=findEntry(change.attacker);
       if(!row||row.zone!=='バトルゾーン'||row.item.tapped!==false)return;
@@ -206,6 +223,9 @@ function addAttackProgress(data,snapshot,revision){
       if(!row||row.zone!=='バトルゾーン'||row.item.tapped!==false)return;
       row.item.tapped=true;
       state.attack={...state.attack,stage:'blocked',blocker:change.blocker,windowTriggers:change.triggers,completed:[]};
+      resumeAttack();
+    }else if(change.stage==='unblocked'){
+      state.attack={...state.attack,stage:'unblocked',windowTriggers:change.triggers,completed:[]};
       resumeAttack();
     }else if(change.stage==='ending'){
       enterAttackEnd(snapshot,revision);
@@ -245,21 +265,30 @@ function addAttackProgress(data,snapshot,revision){
 
 function addNinjaProgress(change,snapshot,revision){
   const label=change.stage==='declared'?'ニンジャ・ストライクを宣言する':
-    change.summon?'コストを支払わず召喚して攻撃の処理へ':'召喚せず攻撃の処理へ戻る';
+    change.summon?'コストを支払わず召喚して攻撃の処理へ':
+    change.remaining?.length?'この宣言を解決済みにする':'召喚せず攻撃の処理へ戻る';
   resolutionActions.append(btn(label,()=>{
     if(!turnChangeCurrent(snapshot,revision))return;
     const row=findEntry(change.id);
-    if(!row||row.zone!=='手札'||row.player!==change.player)return;
+    if(change.summon&&(!row||row.zone!=='手札'||row.player!==change.player))return;
     const attack=state.attack;
     if(change.stage==='declared'){
-      attack.ninja={id:change.id,player:change.player};
+      attack.ninja={ids:change.ids||[change.id],player:change.player};
       resolutionActions.replaceChildren();
       renderAll();
       answer.textContent='使用宣言を記録しました。解決時のマナの総枚数を入力してください。';
       return;
     }
+    if(!change.summon&&change.remaining?.length){
+      attack.ninja.ids=change.remaining;
+      for(const key of ['ninjaResolveRef','ninjaManaCount','ninjaSummonConfirmed','ninjaSkip'])delete state.event[key];
+      resolutionActions.replaceChildren();
+      renderAll();
+      answer.textContent='残りの使用宣言を解決してください。';
+      return;
+    }
     delete attack.ninja;
-    (attack.ninjaClosed??=[]).push(row.player);
+    (attack.ninjaClosed??=[]).push(change.player);
     if(change.summon){
       (attack.ninjaUsed??=[]).push(row.player);
       const board=state.board[row.player];
@@ -283,8 +312,9 @@ function addAttackOutcomeControls(data,snapshot,revision){
   const change=data.shield_break_change;
   if (!change) return;
   const stage=change.stage;
+  const effect=state.event.basicKind==='shield_effect';
   const labels={
-    pending:'ブレイクを確定して使用宣言へ',
+    pending:effect?'移動するシールドを確定して使用宣言へ':'ブレイクを確定して使用宣言へ',
     replacement:'置換先への移動を盤面に反映',
     hand:change.sabaki?'手札に加えてサバキZの宣言へ':'手札に加えて宣言した能力を処理',
     sabaki:'サバキZの宣言を確定して解決へ'
@@ -349,11 +379,11 @@ function addAttackOutcomeControls(data,snapshot,revision){
     answer.textContent={
       pending:'使用宣言待ちにしました。宣言した能力を記録してください。',
       replacement:'置換先への移動を盤面に反映しました。',
-      hand:change.sabaki?'シールドを手札に加えました。サバキZの宣言を確認してください。':'ブレイクしたカードを手札に反映しました。',
+      hand:change.sabaki?'シールドを手札に加えました。サバキZの宣言を確認してください。':'移動したカードを手札に反映しました。',
       sabaki:'サバキZの宣言と裁きの紋章の移動を記録しました。'
     }[stage];
     if(resolving)requestRuling();
-    else if(event.breakStage==='done'&&state.attack?.stage==='result'){
+    else if(!effect&&event.breakStage==='done'&&state.attack?.stage==='result'){
       const updated=$('json').textContent;
       resolutionActions.append(btn('攻撃終了の処理へ',()=>enterAttackEnd(updated,revision)));
     }

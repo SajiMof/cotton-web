@@ -238,7 +238,7 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
         resolutionActions.append(btn('追加ブレイクの宣言と元の能力の解決完了を記録',
           () => recordGuided('shieldCompleted', [...completed, data.shield_finish])));
       }
-      if(['declared','blocked'].includes(state.attack?.stage)&&data.shield_choices?.length===0&&!data.shield_finish){
+      if(['declared','blocked','unblocked'].includes(state.attack?.stage)&&data.shield_choices?.length===0&&!data.shield_finish){
         resolutionActions.append(btn('記録中の攻撃へ戻る',()=>{
           if(!turnChangeCurrent(formSnapshot,revision))return;
           resumeAttack();
