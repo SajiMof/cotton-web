@@ -370,6 +370,8 @@ async function requestRuling(resolution, battleAction, grSummon, zoneAction, man
         data.turn_end_change || data.turn_end_choices) addTurnControls(data, formSnapshot, revision);
     if (data.game_result || data.shield_break_change) addAttackOutcomeControls(data, formSnapshot, revision);
     if (data.attack_change || data.attack_choices) addAttackProgress(data, formSnapshot, revision);
+    if (data.pre_break_choice) addPreBreakControls(data.pre_break_choice, formSnapshot, revision);
+    if (data.seal_choices) addSealControls(data.seal_choices, formSnapshot, revision);
     if(data.ninja_change)addNinjaProgress(data.ninja_change,formSnapshot,revision);
     if(payload.event.breakStage==='done'&&state.attack?.stage==='result'){
       resolutionActions.append(btn('攻撃終了の処理へ',()=>enterAttackEnd(formSnapshot,revision)));

@@ -166,7 +166,16 @@ const basicPresets=[
   ['B62','進化クリーチャーがバトルで負け、進化元も墓地へ移動',{basicKind:'attack_result',battleMode:'target',reachesPlayer:'no',
     battleAttackerPower:'6000',battleDefenderPower:'10000',battleConfirmed:'yes',battleDefenderWins:'no'}],
   ['B63','双方の「すべてのバトルに勝つ」が有効',{basicKind:'attack_result',battleMode:'target',reachesPlayer:'no',
-    battleAttackerPower:'10000',battleDefenderPower:'12000',battleConfirmed:'yes',battleAttackerWins:'yes',battleDefenderWins:'yes'}]
+    battleAttackerPower:'10000',battleDefenderPower:'12000',battleConfirmed:'yes',battleAttackerWins:'yes',battleDefenderWins:'yes'}],
+  ['B64','ブレイカー能力のない青銅の鎧で3個を指定',{basicKind:'attack_result',reachesPlayer:'yes',breakCount:'3',
+    breakGroups:['first','second','third']}],
+  ['B65','ブロッカーの離脱を手入力して攻撃終了へ',{basicKind:'attack_result',attackDeparture:'blocker'}],
+  ['B66','MAX・ザ・ジョニーで選んだ2個のブレイク前にシールド化',{basicKind:'attack_result',reachesPlayer:'yes',
+    breakPower:'12000',breakGroups:['first','second']}],
+  ['B67','カンテ＝ランタンの能力でバトル前に相手が破壊される',{basicKind:'attack_result',battleMode:'target',reachesPlayer:'no',
+    battleAttackerPower:'3000',battleDefenderPower:'2000',battleConfirmed:'yes'}],
+  ['B68','火のコマンドが出て対応する封印を1枚外す',{type:'enter',player:'自分',card:'轟速 ザ・レッド',method:'召喚',
+    origin_zone:'手札',source_resolved:true,other_pending:false}]
 ].map(([id,label,event])=>({id,label,event:{type:'basic',...event}}));
 Object.assign(basicPresets.find(form=>form.id==='B21'),{
   shieldCountsConfirmed:{相手:true},
@@ -271,7 +280,21 @@ for(const [id,extra] of [
     {player:'相手',zone:'バトルゾーン',card:'D２J２ ヴィスエンマ',tapped:true}]}],
   ['B63',{board:[
     {zone:'バトルゾーン',card:'D２J２ ヴィスエンマ',tapped:true},
-    {player:'相手',zone:'バトルゾーン',card:'D２J２ ヴィスエンマ',tapped:true}]}]
+    {player:'相手',zone:'バトルゾーン',card:'D２J２ ヴィスエンマ',tapped:true}]}],
+  ['B64',{activeAttackCard:'青銅の鎧',presetAttackStage:'result',shieldCountsConfirmed:{相手:true},board:[
+    {zone:'バトルゾーン',card:'青銅の鎧',tapped:true},
+    ...['first','second','third'].map(shieldGroup=>({player:'相手',zone:'シールドゾーン',card:'青銅の鎧',faceUp:false,shieldGroup}))]}],
+  ['B65',{activeAttackCard:'青銅の鎧',presetAttackStage:'result',recordedBlocker:'ガラティア・ドラグーン',board:[
+    {zone:'バトルゾーン',card:'青銅の鎧',tapped:true},
+    {player:'相手',zone:'バトルゾーン',card:'ガラティア・ドラグーン',tapped:true}]}],
+  ['B66',{activeAttackCard:'MAX・ザ・ジョニー',presetAttackStage:'result',shieldCountsConfirmed:{自分:true,相手:true},
+    initialZoneCounts:{自分:{山札:4}},board:[{zone:'バトルゾーン',card:'MAX・ザ・ジョニー',tapped:true},
+      ...['first','second'].map(shieldGroup=>({player:'相手',zone:'シールドゾーン',card:'青銅の鎧',faceUp:false,shieldGroup}))]}],
+  ['B67',{board:[{zone:'バトルゾーン',card:'カンテ＝ランタン',tapped:true},
+    {player:'相手',zone:'バトルゾーン',card:'アクア・ハルカス',tapped:true}]}],
+  ['B68',{step:'メインステップ',question:'この登場で封印と待機中の能力をどの順番で処理しますか？',board:[
+    {zone:'バトルゾーン',card:'凶戦士ブレイズ・クロー',tapped:true,sealCount:2},
+    {zone:'バトルゾーン',card:'アクア・ハルカス',tapped:false,sealCount:1}]}]
 ])Object.assign(basicPresets.find(form=>form.id===id),{turn_owner:'自分',step:'攻撃ステップ',...extra});
 const claiash='頂上電融 クライアッシュ“覇星” ’22', skySword='逆転の剣スカイソード';
 const emrakul='引き裂かれし永劫、エムラクール', zainama='DOKIDOKI・ザイナマ';
@@ -489,9 +512,21 @@ function renderBoard(){
           (item.faceUp===true?'表向き':item.faceUp===false?'裏向き':'向き不明')+(!fortified(item)&&item.shieldPending?' · 待機中':'')+' ／ ':'';
         details.append(element('summary',shieldLabel+(i+1)+'. '+cardLabel(item)+(['マナゾーン','バトルゾーン'].includes(zone)&&item.tapped?'（タップ済み）':'')+
         (zone==='バトルゾーン'&&item.evolutionBaseOf?'（進化元）':'')+
+        (zone==='バトルゾーン'&&item.sealCount?'（封印 '+item.sealCount+'枚）':'')+
         (zone==='バトルゾーン'&&item.gStrikeRestricted?'（このターン攻撃不可）':'')+
         (item.pendingZone?'（保留状態）':'')));
         const menu=element('div',undefined,'menu');
+        if(zone==='バトルゾーン'&&item.card&&!item.evolutionBaseOf){
+          const seals=element('input');
+          seals.type='number';seals.min='0';seals.step='1';seals.value=item.sealCount||'';
+          seals.onchange=()=>{
+            if(!seals.checkValidity())return;
+            item.sealCount=seals.valueAsNumber||0;boardChanged();
+          };
+          const sealField=field('このカードに付いている封印の枚数',seals);
+          sealField.dataset.inputKey='sealLayout';
+          menu.append(sealField);
+        }
         if(item.card)menu.append(btn('正式名称をコピー',()=>copy(name(item)),'tiny'),btn('説明欄へ挿入',()=>{details.open=false;insert(name(item),...cursor);},'tiny'));
         if(isShield){
           if(!fortified(item))menu.append(selectField('カードの向き',[['','不明'],['up','表向き'],['down','裏向き']],
@@ -599,6 +634,7 @@ function renderBoard(){
   }));
 }
 function setEvent(key,value){
+  if(['enteredCard','actor','originZone'].includes(key)&&state.event[key]!==value)delete state.event.sealRemovalApplied;
   if((key==='eventTurn'||key==='eventStep')&&state.event[key]!==value){
     resetTurnProgress();
     if(key==='eventTurn')delete state.event.untapExceptions;
@@ -682,7 +718,7 @@ function shieldCardOptions(items){
 }
 function creatureOptions(player){
   return shieldCardOptions(entries().filter(row=>row.player===player&&row.zone==='バトルゾーン'&&
-    row.item.card?.[2]?.endsWith('クリーチャー')&&!row.item.evolutionBaseOf).map(row=>row.item));
+    row.item.card?.[2]?.endsWith('クリーチャー')&&!row.item.evolutionBaseOf&&!row.item.sealCount).map(row=>row.item));
 }
 function blockOrderFields(player,optional){
   const group=element('fieldset');
@@ -1072,6 +1108,7 @@ function renderEvent(){
         'battleConfirmed','battleReplacements','battleAttackerWins','battleDefenderWins','untapConfirmed','untapExceptions','turnTriggers','openingDraw',
         'drawModified','effectDuration','expiryStage','stepReady','regularNextTurn','tapMode','tapTimingAllowed',
         'chargeRef','breakGroups','breakStage','breakSpecial','shieldOriginal','declarationsConfirmed','gameEndModified',
+        'breakBonus','breakPower','grantedBreaker','preBreakDeckCount',
         'shieldBreakerRef','otherShieldReplacement','backPairs','sabakiPairs','sabakiConfirmed','shieldArrivals',
         'breakReplaced','attackerRef','attackTargetRef','attackTargetProhibited','attackCompleted','attackWindowConfirmed',
         'blockerRef','blockPass','silentSkills','shieldSavers','shieldSaverOptions','recordShieldSelection',
@@ -1314,7 +1351,9 @@ function renderEvent(){
         }),
         eventSelect('カード本文の指示','shieldMoveMode',[...optional,['effect','ブレイクする'],['hand','手札に加える']],()=>{
           delete state.event.shieldSaverOptions;delete state.event.shieldSavers;renderEvent();refresh();
-        }),eventText('移動するシールドの個数','breakCount','例：1'));
+        }),eventText('カード本文が指示するシールドの個数','breakCount','例：1'));
+      if(!state.event.breakStage&&state.event.shieldMoveMode==='effect')fields.push(
+        eventText('別の効果で追加するブレイク数','breakBonus','空欄は0'));
       if(state.event.breakStage!=='done')fields.push(...shieldBreakFields(optional));
       else if(state.attack)fields.push(btn('攻撃の処理へ戻る',()=>resumeAttack()));
     }
@@ -1333,13 +1372,22 @@ function renderEvent(){
         [...optional,['before_selection','ブレイクするシールドの選択前'],
           ['after_selection','シールド選択後、ブレイク前の効果の解決中']],renderEvent));
       if(departure==='attacker'&&state.event.attackDepartureTiming==='after_selection')fields.push(...shieldBreakFields(optional));
+      if(state.attack?.preBreakTriggers?.[state.attack.preBreakCompleted||0]?.shieldTop)fields.push(
+        eventText('シールド化する側の山札の総枚数','preBreakDeckCount','確認済みの山札総枚数がある場合は省略可'),
+        eventSelect('山札切れの敗北を防ぐ効果','lossPrevention',[...optional,['no','なし'],['yes','あり']]));
       if(!departure){
         const recorded=state.attack?.stage==='result'?state.attack:null;
         if(!recorded)fields.push(eventSelect('攻撃が相手プレイヤーに届くか','reachesPlayer',
           [...optional,['yes','相手プレイヤーに届く'],['no','クリーチャーを攻撃・ブロックされた・攻撃終了などで届かない']],renderEvent));
         if(state.event.reachesPlayer==='yes')fields.push(
           eventText('ダイレクトアタックステップに入った時点のシールドの個数','shieldCount','例：1（盤面で確認済みなら省略可）'),
-          eventText('適用するブレイク枚数','breakCount','例：2 または すべて'),
+          eventText('ブレイク枚数の確認','breakCount','攻撃クリーチャーが登録済みなら空欄で判定'),
+          eventText('別の効果で追加するブレイク数','breakBonus','空欄は0'),
+          eventText('パワード・ブレイカーを数える時点のパワー','breakPower','該当する能力がある場合'),
+          eventSelect('別の効果で得たブレイカー能力','grantedBreaker',
+            [['','なし'],...basicBreakers,'パワード・ブレイカー']),
+          eventSelect('複数ある場合に使うブレイカー能力','selectedBreaker',
+            [['','未選択'],...basicBreakers,'パワード・ブレイカー','ドラゴン・W・ブレイカー','マスター・W・ブレイカー']),
           eventSelect('ダイレクトアタックの勝敗を変更する効果','gameEndModified',
             [['','通常の勝敗条件'],['yes','変更する効果あり']]),...shieldBreakFields(optional));
         if(state.event.reachesPlayer==='no'){
@@ -1349,7 +1397,8 @@ function renderEvent(){
           ],renderEvent));
           if(state.event.battleMode){
             const turn=state.event.eventTurn||state.turn;
-            const creatures=entries().filter(row=>row.zone==='バトルゾーン'&&row.item.card?.[2]?.endsWith('クリーチャー')&&!row.item.evolutionBaseOf);
+            const creatures=entries().filter(row=>row.zone==='バトルゾーン'&&row.item.card?.[2]?.endsWith('クリーチャー')&&
+              !row.item.evolutionBaseOf&&!row.item.sealCount);
             const candidates=own=>[...optional,...creatures.filter(row=>!players.includes(turn)||(row.player===turn)===own)
               .map(row=>[String(row.item.id),row.player+'の《'+name(row.item)+'》［個体 '+row.item.id+'］'])];
             if(recorded){
@@ -1366,11 +1415,11 @@ function renderEvent(){
               eventSelect(state.event.battleMode==='blocker'?'ブロッカー':'バトル直前の攻撃先','battleDefender',candidates(false)));
             const winOptions=[['','カード本文に従う'],['yes','適用される'],['no','適用されない']];
             fields.push(
-              eventText('攻撃クリーチャーのパワー','battleAttackerPower','例：2000（修正後）'),
-              eventText('相手クリーチャーのパワー','battleDefenderPower','例：1000（修正後）'),
+              eventText('攻撃クリーチャーのパワー','battleAttackerPower','対応する「バトルする時」の修正を加える前'),
+              eventText('相手クリーチャーのパワー','battleDefenderPower','対応する「バトルする時」の修正を加える前'),
               eventSelect('攻撃クリーチャーの「すべてのバトルに勝つ」効果','battleAttackerWins',winOptions),
               eventSelect('相手クリーチャーの「すべてのバトルに勝つ」効果','battleDefenderWins',winOptions),
-              eventSelect('攻撃・ブロックおよびバトル前の効果を解決済みで、未対応の特殊処理がない','battleConfirmed',
+              eventSelect('攻撃・ブロックに伴う効果は解決済みで、未対応の特殊処理がない','battleConfirmed',
                 [...optional,['yes','確認済み']]));
           }
         }
@@ -1479,7 +1528,8 @@ function cardData(item){
   const shield={...(item.faceUp == null?{}:{faceUp:item.faceUp}),
     ...(item.shieldGroup == null?{}:{shieldGroup:item.shieldGroup}),...(item.shieldPending?{shieldPending:true}:{}),
     ...(fortified(item)?{shieldFortified:true}:{}),...(item.gStrikeRestricted?{gStrikeRestricted:true}:{}),
-    ...(item.pendingZone?{pendingZone:true}:{}),...(item.ninjaReturn?{ninjaReturn:true,ninjaReturnPlayer:item.ninjaReturnPlayer}:{})};
+    ...(item.pendingZone?{pendingZone:true}:{}),...(item.ninjaReturn?{ninjaReturn:true,ninjaReturnPlayer:item.ninjaReturnPlayer}:{}),
+    ...(item.sealCount?{sealCount:item.sealCount}:{})};
   if(!item.card)return {entryId:item.id,kind:item.kind,label:name(item),...shield,
     ...(item.tapped == null?{}:{tapped:item.tapped})};
   const [officialName,,type,printingId,faceIndex,sourceUrl,faceName]=item.card;
@@ -1542,6 +1592,7 @@ function eventData(){
     if(base.card&&event.enteredExShield&&exLifeCards.has(base.card.name))base.card.exShieldId=event.enteredExShield;
     if(event.summonDiscardId!=null)base.summonDiscardId=event.summonDiscardId;
     if(event.summonTapIds?.length)base.summonTapIds=event.summonTapIds;
+    if(event.sealRemovalApplied)base.sealRemovalApplied=true;
   }else if(event.type==='deck'){
     Object.assign(base,{causeCard:catalogCard('causeCard'),revealed:/^[1-9]\d*$/.test(event.revealed||'')?Number(event.revealed):null,
       selected:[catalogCard('one'),catalogCard('two')].filter(Boolean),phase:own('phase')});
@@ -1558,6 +1609,8 @@ function eventData(){
       canAttackUntapped:yesNo('canAttackUntapped'),hasBlocker:yesNo('hasBlocker'),blockerIsTarget:yesNo('blockerIsTarget'),
       reachesPlayer:yesNo('reachesPlayer'),shieldCount:count('shieldCount'),
       breakCount:own('breakCount')?.trim()==='すべて'?'all':count('breakCount'),breakers:event.breakers||[],
+      breakBonus:count('breakBonus'),breakPower:count('breakPower'),grantedBreaker:own('grantedBreaker'),
+      preBreakDeckCount:count('preBreakDeckCount')??state.initialZoneCounts?.[base.turn]?.山札??null,
       breakersConfirmed:yesNo('breakersConfirmed'),selectedBreaker:own('selectedBreaker'),
       costMode:own('costMode'),availableCount:count('availableCount'),attackDeparture:own('attackDeparture'),
       attackDepartureTiming:own('attackDepartureTiming'),player:own('actor'),
@@ -1715,6 +1768,10 @@ function loadPreset(form){
     if(form.presetBlocker||form.ninjaCard){
       const row=entries().find(row=>row.player==='相手'&&name(row.item)===(form.presetBlocker||form.ninjaCard));
       if(row)state.event[form.presetBlocker?'blockerRef':'ninjaRef']=String(row.item.id);
+    }
+    if(form.recordedBlocker&&state.attack){
+      const row=entries().find(row=>row.player===otherPlayer(state.turn)&&name(row.item)===form.recordedBlocker);
+      if(row)state.attack.blocker=String(row.item.id);
     }
     if(form.presetAttackTarget&&state.attack){
       const row=entries().find(row=>row.player===otherPlayer(state.turn)&&row.zone==='バトルゾーン'&&name(row.item)===form.presetAttackTarget);
@@ -1886,6 +1943,6 @@ renderAll();
 </script>
 <script src="./api-config.js"></script>
 <script src="./wisdom_web_assets/pending-history.js?v=aa58bc24"></script>
-<script src="./wisdom_web_assets/judge-client.js?v=6c7cd5a8"></script>
-<script src="./wisdom_web_assets/judge-controls.js?v=7b6b10e1"></script>
+<script src="./wisdom_web_assets/judge-client.js?v=af922c3a"></script>
+<script src="./wisdom_web_assets/judge-controls.js?v=a1ff51c5"></script>
 </html>

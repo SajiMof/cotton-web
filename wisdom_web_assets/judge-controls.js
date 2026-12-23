@@ -300,10 +300,15 @@ function addAttackProgress(data,snapshot,revision){
       return;
     }else if(change.stage==='shields_selected'){
       state.attack.selectedShields=change.groups;
+      if(change.preBreakTriggers?.length){
+        state.attack.preBreakTriggers=change.preBreakTriggers;
+        state.attack.preBreakCompleted=0;
+      }
       delete state.event.recordShieldSelection;
       resolutionActions.replaceChildren();
       renderAll();
-      answer.textContent='選択済みのシールドを記録しました。ブレイク前の効果を処理してから裁定を確認してください。';
+      if(change.preBreakTriggers?.length)requestRuling();
+      else answer.textContent='選択済みのシールドを記録しました。ブレイク前の効果を処理してから裁定を確認してください。';
       return;
     }else if(change.stage==='result'){
       state.attack={...state.attack,stage:'result',blocker:change.blocker};
@@ -312,6 +317,51 @@ function addAttackProgress(data,snapshot,revision){
     resolutionActions.replaceChildren();
     renderAll();
     requestRuling();
+  }));
+}
+
+function addPreBreakControls(choice,snapshot,revision){
+  const apply=(item,index)=>{
+    if(!turnChangeCurrent(snapshot,revision)||(state.attack?.preBreakCompleted||0)!==choice.index)return;
+    if(choice.shieldTop){
+      const board=state.board[choice.player];
+      if(index!==null)board['山札'].splice(index,1);
+      item.faceUp=false;
+      item.shieldGroup='shield-'+item.id;
+      (board['シールドゾーン']??=[]).push(item);
+      ((state.initialZoneCounts??={})[choice.player]??={})['山札']=choice.remaining;
+      state.event.preBreakDeckCount=String(choice.remaining);
+    }
+    state.attack.preBreakCompleted=choice.index+1;
+    renderAll();
+    if(choice.gameOver)finishGame({winner:otherPlayer(choice.player),loser:choice.player});
+    else requestRuling();
+  };
+  if(!choice.shieldTop){
+    resolutionActions.append(btn(choice.label+' の解決を記録',()=>apply(null,null)));
+    return;
+  }
+  const deck=state.board[choice.player]['山札']||[];
+  for(const [i,item] of deck.entries())resolutionActions.append(btn('山札の一番上としてシールド化 · '+name(item),()=>apply(item,i)));
+  if(deck.length<=choice.remaining)resolutionActions.append(btn('山札の一番上を裏向きでシールド化',()=>{
+    if(!turnChangeCurrent(snapshot,revision))return;
+    apply({id:++serial,kind:'不明なカード',label:'裏向きのカード'},null);
+  }));
+}
+
+function addSealControls(choices,snapshot,revision){
+  for(const choice of choices)resolutionActions.append(btn('《'+choice.name+'》の封印を1枚外す',()=>{
+    if(!turnChangeCurrent(snapshot,revision))return;
+    choose('墓地に置いた封印のカードを登録',item=>{
+      if(!turnChangeCurrent(snapshot,revision))return;
+      const row=findEntry(choice.id);
+      if(!row||row.zone!=='バトルゾーン'||row.player!==choice.player||row.item.sealCount!==choice.remaining+1)return;
+      row.item.sealCount=choice.remaining;
+      (state.board[choice.owner]['墓地']??=[]).push({...item,id:++serial});
+      state.event.sealRemovalApplied=true;
+      renderAll();
+      requestRuling();
+    },true);
   }));
 }
 
